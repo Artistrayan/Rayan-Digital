@@ -1,11 +1,10 @@
-import dotenv from 'dotenv';
+import 'dotenv/config';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createApiApp } from '../apps/api/src/app.ts';
 import { db, orders, pool, products, sellers, users } from '../packages/database/index.ts';
 
-dotenv.config();
 
 const app = createApiApp();
 const runId = Date.now();
