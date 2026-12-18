@@ -1,24 +1,49 @@
-# راهنمای استقرار و زیرساخت (`DEPLOYMENT.md`)
+# راهنمای استقرار و زیرساخت (DEPLOYMENT.md)
 
-## متغیرهای محیطی الزامی
+## پیش‌نیازهای عملیاتی
 
-فهرست متغیرها در فایل `.env.example` مستند شده است:
+- Node.js 22 برای اجرای مستقیم برنامه، یا Docker Engine و Docker Compose Plugin برای استقرار کانتینری.
+- PostgreSQL 16 و Redis 7.
+- فضای ذخیره‌سازی خصوصی S3-compatible مانند Cloudflare R2 یا MinIO.
+- دامنه و HTTPS برای محیط عمومی.
+- مقادیر محرمانه باید در Secret Manager میزبان نگهداری شوند؛ فایل `.env` واقعی را commit نکنید.
 
-- **PostgreSQL / Cloud SQL**: `SQL_HOST`, `SQL_PORT`, `SQL_USER`, `SQL_PASSWORD`, `SQL_DB_NAME`, `SQL_ADMIN_USER`, `SQL_ADMIN_PASSWORD`, `SQL_SSL` و در صورت نیاز `SQL_SSL_REJECT_UNAUTHORIZED`. برای Cloud SQL، استفاده از Cloud SQL Auth Proxy یا اتصال Private IP توصیه می‌شود؛ اگر TLS مستقیماً بین برنامه و دیتابیس برقرار است، `SQL_SSL=true` را فعال و اعتبارسنجی گواهی را حفظ کنید.
-- **Redis** (اختیاری در توسعه، الزامی برای کلاستر تولید): `REDIS_URL`
-- **S3 / Cloudflare R2**: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`
-- **درگاه پرداخت ایران**: `PAYMENT_GATEWAY_PROVIDER` (مانند `zarinpal` یا `zarinpal_sandbox`)، `PAYMENT_MERCHANT_ID`، `PAYMENT_CALLBACK_BASE_URL`
-- **امنیت و مدیریت اولیه**: `SESSION_SECRET` (حداقل ۳۲ کاراکتر در تولید)، `PLATFORM_ADMIN_EMAIL`، `ADMIN_BOOTSTRAP_PASSCODE`
+## متغیرهای محیطی
 
-## اجرای Docker در محیط توسعه/تولید
+نمونه کامل در `.env.example` قرار دارد:
+
+- **PostgreSQL**: `SQL_HOST`, `SQL_PORT`, `SQL_USER`, `SQL_PASSWORD`, `SQL_DB_NAME`, `SQL_ADMIN_USER`, `SQL_ADMIN_PASSWORD`, `SQL_SSL`. برای Cloud SQL از Auth Proxy یا Private IP استفاده کنید؛ در اتصال TLS مستقیم، اعتبارسنجی گواهی را غیرفعال نکنید.
+- **امنیت اجباری در Production**: `SESSION_SECRET` و `ENCRYPTION_KEY` مستقل، هرکدام حداقل ۳۲ کاراکتر. کلید رمزنگاری را پس از ذخیره داده رمز‌شده بدون برنامه مهاجرت تغییر ندهید.
+- **Redis**: `REDIS_URL`؛ برای Docker Compose همچنین `REDIS_PASSWORD` قوی تنظیم شود.
+- **S3 / MinIO / R2**: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`.
+- **URL عمومی**: `APP_URL` باید آدرس HTTPS واقعی برنامه باشد.
+- **راه‌اندازی مدیر ارشد**: `PLATFORM_ADMIN_EMAIL` و `ADMIN_BOOTSTRAP_PASSCODE` با حداقل ۱۶ کاراکتر برای کد یک‌بارمصرف.
+- **درگاه پرداخت**: `PAYMENT_GATEWAY_PROVIDER`, `PAYMENT_MERCHANT_ID`, `PAYMENT_CALLBACK_BASE_URL` فقط پس از دریافت دسترسی واقعی پذیرنده تنظیم شوند.
+
+## استقرار با Docker Compose
+
+از ریشه مخزن:
 
 ```bash
-cd infra
-docker compose up -d --build
+cp .env.example .env
+# مقادیر واقعی و تصادفی را در .env وارد کنید؛ مقادیر خالی را باقی نگذارید.
+docker compose -f infra/docker-compose.yml --env-file .env up -d --build
 ```
 
-این دستور سرویس‌های PostgreSQL 16، Redis 7، MinIO (S3-compatible) و کانتینر برنامه را با Health Check واقعی بالا می‌آورد.
+Compose عمداً برای متغیرهای ضروری مقدار پیش‌فرض ناامن ندارد و در صورت نبودن Secretها پیش از اجرا متوقف می‌شود. پورت‌های منتشرشده را در فایروال فقط برای دسترسی موردنیاز باز کنید؛ PostgreSQL، Redis و کنسول MinIO را مستقیماً در اینترنت عمومی قرار ندهید.
 
-## بررسی سلامت سرویس
+## Migration دیتابیس
 
-مسیر `GET /api/v1/health` وضعیت اتصال واقعی PostgreSQL، Redis، درایور Storage و وضعیت پیکربندی درگاه پرداخت را برمی‌گرداند.
+اجرای migration/schema push باید با حساب مدیریتی دیتابیس و در یک مرحله کنترل‌شده انجام شود. قبل از هر migration روی داده واقعی، backup قابل بازیابی تهیه کنید. از اجرای خودکار `db:push` در هر بار راه‌اندازی برنامه خودداری کنید.
+
+## بررسی سلامت
+
+`GET /api/v1/health` وضعیت وابستگی‌های اصلی را گزارش می‌کند. پس از استقرار، علاوه بر پاسخ health، ورود/ثبت‌نام، آپلود خصوصی، دانلود زمان‌دار و مسیرهای پرداخت sandbox را با حساب‌های آزمایشی بررسی کنید.
+
+## مواردی که پیش از عرضه عمومی هنوز نیاز به اتصال واقعی دارند
+
+- ایمیل/پیامک تراکنشی برای بازیابی رمز و اعلان‌ها.
+- پذیرنده و callback واقعی درگاه پرداخت و آزمون sandbox آن.
+- باکت خصوصی تولیدی، سیاست CORS و چرخه عمر فایل‌ها.
+- اسکن ضدبدافزار فایل‌های ورودی و پردازش پس‌زمینه.
+- دامنه، TLS، پشتیبان‌گیری زمان‌بندی‌شده و آزمون بازیابی.
