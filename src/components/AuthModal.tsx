@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ShieldCheck, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { X } from 'lucide-react';
 import { apiRequest, ApiClientError, setAuthTokens, type AuthSessionState } from '../lib/api.ts';
 import { signInWithGoogle } from '../lib/firebase.ts';
 
@@ -29,19 +29,6 @@ export function AuthModal({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-
-  const [adminClaimStatus, setAdminClaimStatus] = useState<{
-    claimed: boolean;
-    requiresPasscode: boolean;
-  } | null>(null);
-  const [bootstrapPasscode, setBootstrapPasscode] = useState('');
-
-  useEffect(() => {
-    if (!isOpen) return;
-    apiRequest<{ claimed: boolean; requiresPasscode: boolean }>('/auth/bootstrap-admin/status')
-      .then(setAdminClaimStatus)
-      .catch(() => setAdminClaimStatus(null));
-  }, [isOpen, currentSession]);
 
   if (!isOpen) return null;
 
@@ -144,25 +131,6 @@ export function AuthModal({
     }
   };
 
-  const handleClaimSuperAdmin = async () => {
-    setError(null);
-    setNotice(null);
-    setLoading(true);
-    try {
-      await apiRequest('/auth/bootstrap-admin', {
-        method: 'POST',
-        body: JSON.stringify(bootstrapPasscode ? { passcode: bootstrapPasscode } : {}),
-      });
-      const refreshed = await apiRequest<AuthSessionState>('/auth/me');
-      onAuthenticated(refreshed);
-      setNotice('نقش مدیر ارشد کل برای حساب شما فعال شد.');
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'خطا در فعال‌سازی مدیریت.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
       <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
@@ -200,35 +168,6 @@ export function AuthModal({
                 نقش فعال: <span className="font-medium text-slate-900">{currentSession.user.roleCode}</span>
               </p>
             </div>
-
-            {adminClaimStatus && !adminClaimStatus.claimed && (
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                  <span>راه‌اندازی اولیه مدیر ارشد پلتفرم</span>
-                </div>
-                <p className="text-xs leading-relaxed text-slate-600">
-                  هنوز مدیر ارشدی برای این فروشگاه ثبت نشده است. می‌توانید این حساب را به‌عنوان مدیر ارشد کل ثبت کنید.
-                </p>
-                {adminClaimStatus.requiresPasscode && (
-                  <input
-                    type="password"
-                    value={bootstrapPasscode}
-                    onChange={(e) => setBootstrapPasscode(e.target.value)}
-                    placeholder="کد راه‌اندازی مدیر (ADMIN_BOOTSTRAP_PASSCODE)"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                  />
-                )}
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={handleClaimSuperAdmin}
-                  className="w-full rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-                >
-                  ثبت این حساب به عنوان مدیر ارشد کل
-                </button>
-              </div>
-            )}
 
             <button
               type="button"
