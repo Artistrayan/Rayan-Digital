@@ -8,6 +8,9 @@ export function getSigningSecret(): string {
   if (envSecret && envSecret.length >= 32) {
     return envSecret;
   }
+  if (process.env['NODE_ENV'] === 'production') {
+    throw new Error('SESSION_SECRET must be configured with at least 32 characters in production.');
+  }
   if (!ephemeralSigningKey) {
     ephemeralSigningKey = crypto.randomBytes(32).toString('hex');
   }
@@ -27,7 +30,7 @@ export const appConfig = {
   minPayoutAmountIrr: 500_000, // 500,000 IRR (50,000 Toman)
   maxUploadBytes: 50 * 1024 * 1024, // 50 MB
   privateStorageRoot: path.resolve(process.cwd(), '.private_storage'),
-  platformAdminEmail: (process.env['PLATFORM_ADMIN_EMAIL'] || 'tattoo.rayan2015@gmail.com').toLowerCase(),
+  platformAdminEmail: (process.env['PLATFORM_ADMIN_EMAIL'] || '').trim().toLowerCase(),
   redisUrl: process.env['REDIS_URL'] || '',
   s3: {
     endpoint: process.env['S3_ENDPOINT'] || '',
