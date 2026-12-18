@@ -1,5 +1,12 @@
 name: Rayan Digital Market CI
 
+permissions:
+  contents: read
+
+concurrency:
+  group: rayan-digital-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [main, master, 'security/**']
@@ -10,6 +17,7 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16
