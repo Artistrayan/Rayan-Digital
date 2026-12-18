@@ -12,9 +12,9 @@
 
 نمونه کامل در `.env.example` قرار دارد:
 
-- **PostgreSQL**: `SQL_HOST`, `SQL_PORT`, `SQL_USER`, `SQL_PASSWORD`, `SQL_DB_NAME`, `SQL_ADMIN_USER`, `SQL_ADMIN_PASSWORD`, `SQL_SSL`. برای Cloud SQL از Auth Proxy یا Private IP استفاده کنید؛ در اتصال TLS مستقیم، اعتبارسنجی گواهی را غیرفعال نکنید.
+- **PostgreSQL**: `SQL_HOST`, `SQL_PORT`, `SQL_USER`, `SQL_PASSWORD`, `SQL_DB_NAME`, `SQL_ADMIN_USER`, `SQL_ADMIN_PASSWORD`, `SQL_SSL`. در Docker Compose، `SQL_USER` باید یک نقش مجزا از `SQL_ADMIN_USER` باشد؛ اسکریپت init فقط هنگام ایجاد volume دیتابیس، نقش برنامه و مجوزهای پیش‌فرض آن را می‌سازد. برای volume قدیمی، نقش و مجوزها باید با migration کنترل‌شده دستی ایجاد شوند.
 - **امنیت اجباری در Production**: `SESSION_SECRET` و `ENCRYPTION_KEY` مستقل، هرکدام حداقل ۳۲ کاراکتر. کلید رمزنگاری را پس از ذخیره داده رمز‌شده بدون برنامه مهاجرت تغییر ندهید.
-- **Redis**: `REDIS_URL`؛ برای Docker Compose همچنین `REDIS_PASSWORD` قوی تنظیم شود.
+- **Redis**: `REDIS_URL`؛ برای Docker Compose همچنین `REDIS_PASSWORD` تنظیم شود. برای جلوگیری از مشکل encoding در URL، رمز Redis را به‌صورت ۶۴ رقم hex (۳۲ بایت تصادفی) تولید کنید.
 - **S3 / MinIO / R2**: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`.
 - **URL عمومی**: `APP_URL` باید آدرس HTTPS واقعی برنامه باشد.
 - **راه‌اندازی مدیر ارشد**: `PLATFORM_ADMIN_EMAIL` و `ADMIN_BOOTSTRAP_PASSCODE` با حداقل ۱۶ کاراکتر برای کد یک‌بارمصرف.
@@ -30,7 +30,7 @@ cp .env.example .env
 docker compose -f infra/docker-compose.yml --env-file .env up -d --build
 ```
 
-Compose عمداً برای متغیرهای ضروری مقدار پیش‌فرض ناامن ندارد و در صورت نبودن Secretها پیش از اجرا متوقف می‌شود. پورت‌های منتشرشده را در فایروال فقط برای دسترسی موردنیاز باز کنید؛ PostgreSQL، Redis و کنسول MinIO را مستقیماً در اینترنت عمومی قرار ندهید.
+Compose عمداً برای متغیرهای ضروری مقدار پیش‌فرض ناامن ندارد و در صورت نبودن Secretها پیش از اجرا متوقف می‌شود. نقش دیتابیس برنامه فقط در اولین ایجاد volume ساخته می‌شود؛ در volume موجود، تغییرات init script به‌صورت خودکار اجرا نمی‌شوند. پورت‌های منتشرشده را در فایروال فقط برای دسترسی موردنیاز باز کنید؛ PostgreSQL، Redis و کنسول MinIO را مستقیماً در اینترنت عمومی قرار ندهید.
 
 ## Migration دیتابیس
 
