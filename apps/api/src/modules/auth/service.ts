@@ -206,15 +206,6 @@ export async function exchangeFirebaseToken(idToken: string, req: Request) {
   const email = (decoded.email || `${decoded.uid}@firebase.local`).toLowerCase().trim();
   const fullName = decoded.name?.trim() || email.split('@')[0] || 'کاربر رایان مارکت';
 
-  const existingSuperAdmin = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.roleCode, 'super_admin'))
-    .limit(1);
-
-  const shouldGrantInitialSuperAdmin =
-    existingSuperAdmin.length === 0 && email === appConfig.platformAdminEmail;
-
   const [existingByEmail] = await db
     .select()
     .from(users)
@@ -241,7 +232,7 @@ export async function exchangeFirebaseToken(idToken: string, req: Request) {
         uid: decoded.uid,
         email,
         fullName,
-        roleCode: shouldGrantInitialSuperAdmin ? 'super_admin' : 'customer',
+        roleCode: 'customer',
         emailVerified: Boolean(decoded.email_verified),
         isActive: true,
         lastLoginAt: new Date(),
@@ -258,7 +249,7 @@ export async function exchangeFirebaseToken(idToken: string, req: Request) {
     userRow = inserted;
     await assignRoleToUser(
       userRow.id,
-      shouldGrantInitialSuperAdmin ? 'super_admin' : 'customer',
+      'customer',
       null,
     );
   }
@@ -499,7 +490,20 @@ export async function bootstrapSuperAdmin(userId: number, passcode: string | und
   }
 
   const configuredPasscode = process.env['ADMIN_BOOTSTRAP_PASSCODE']?.trim();
-  if (configuredPasscode) {
+  if (!configuredPasscode || configuredPasscode.length < 16 || !appConfig.platformAdminEmail) {
+    throw new AppError(503, 'ADMIN_BOOTSTRAP_NOT_CONFIGURED', 'راه‌اندازی امن مدیر ارشد پیکربندی نشده است.');
+  }
+
+  const [bootstrapUser] = await db
+    .select({ id: users.id, email: users.email })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (!bootstrapUser || bootstrapUser.email.toLowerCase() !== appConfig.platformAdminEmail) {
+    throw new AppError(403, 'BOOTSTRAP_EMAIL_NOT_ALLOWED', 'این حساب مجاز به راه‌اندازی مدیر ارشد نیست.');
+  }
+
+  {
     if (!passcode || passcode.length !== configuredPasscode.length) {
       throw new AppError(403, 'INVALID_BOOTSTRAP_PASSCODE', 'کد راه‌اندازی مدیر ارشد معتبر نیست.');
     }
@@ -532,6 +536,10 @@ export async function getSuperAdminClaimStatus() {
 
   return {
     claimed: existingAdmins.length > 0,
-    requiresPasscode: Boolean(process.env['ADMIN_BOOTSTRAP_PASSCODE']?.trim()),
+    configured: Boolean(
+      appConfig.platformAdminEmail &&
+      process.env['ADMIN_BOOTSTRAP_PASSCODE']?.trim() &&
+      (process.env['ADMIN_BOOTSTRAP_PASSCODE']?.trim().length || 0) >= 16,
+    ),
   };
 }
