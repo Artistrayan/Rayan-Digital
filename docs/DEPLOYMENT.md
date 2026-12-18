@@ -4,7 +4,7 @@
 
 فهرست متغیرها در فایل `.env.example` مستند شده است:
 
-- **PostgreSQL**: `SQL_HOST`, `SQL_USER`, `SQL_PASSWORD`, `SQL_DB_NAME`, `SQL_ADMIN_USER`, `SQL_ADMIN_PASSWORD`
+- **PostgreSQL / Cloud SQL**: `SQL_HOST`, `SQL_PORT`, `SQL_USER`, `SQL_PASSWORD`, `SQL_DB_NAME`, `SQL_ADMIN_USER`, `SQL_ADMIN_PASSWORD`, `SQL_SSL` و در صورت نیاز `SQL_SSL_REJECT_UNAUTHORIZED`. برای Cloud SQL، استفاده از Cloud SQL Auth Proxy یا اتصال Private IP توصیه می‌شود؛ اگر TLS مستقیماً بین برنامه و دیتابیس برقرار است، `SQL_SSL=true` را فعال و اعتبارسنجی گواهی را حفظ کنید.
 - **Redis** (اختیاری در توسعه، الزامی برای کلاستر تولید): `REDIS_URL`
 - **S3 / Cloudflare R2**: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`
 - **درگاه پرداخت ایران**: `PAYMENT_GATEWAY_PROVIDER` (مانند `zarinpal` یا `zarinpal_sandbox`)، `PAYMENT_MERCHANT_ID`، `PAYMENT_CALLBACK_BASE_URL`
