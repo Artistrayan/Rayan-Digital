@@ -17,7 +17,7 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16
@@ -68,6 +68,9 @@ jobs:
 
       - name: Production frontend build
         run: npm run build
+
+      - name: Build production Docker image
+        run: docker build --file infra/Dockerfile --tag rayan-digital-market:ci .
 
       - name: Run unit and PostgreSQL integration tests
         run: npm test
