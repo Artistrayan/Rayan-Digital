@@ -36,6 +36,10 @@ export interface AuthenticatedContext {
   authMethod: 'session' | 'firebase';
 }
 
+export function hasVerifiedFirebaseEmail(decoded: { email?: string; email_verified?: boolean }): decoded is { email: string; email_verified: true } {
+  return decoded.email_verified === true && typeof decoded.email === 'string' && decoded.email.trim().length > 0;
+}
+
 function sanitizeUser(u: typeof users.$inferSelect) {
   return {
     id: u.id,
@@ -205,7 +209,11 @@ export async function exchangeFirebaseToken(idToken: string, req: Request) {
     throw new AppError(401, 'INVALID_FIREBASE_TOKEN', 'توکن احراز هویت گوگل/فایربیس معتبر نیست.');
   }
 
-  const email = (decoded.email || `${decoded.uid}@firebase.local`).toLowerCase().trim();
+  if (!hasVerifiedFirebaseEmail(decoded)) {
+    throw new AppError(403, 'FIREBASE_EMAIL_NOT_VERIFIED', 'برای ورود با فایربیس، ابتدا ایمیل حساب خود را تأیید کنید.');
+  }
+
+  const email = decoded.email.toLowerCase().trim();
   const fullName = decoded.name?.trim() || email.split('@')[0] || 'کاربر رایان مارکت';
 
   const [existingByEmail] = await db
@@ -318,7 +326,9 @@ export async function resolveSessionFromToken(rawToken: string): Promise<Authent
 export async function resolveFirebaseBearer(idToken: string): Promise<AuthenticatedContext | null> {
   try {
     const decoded = await adminAuth.verifyIdToken(idToken);
-    const email = (decoded.email || `${decoded.uid}@firebase.local`).toLowerCase().trim();
+    if (!hasVerifiedFirebaseEmail(decoded)) return null;
+
+    const email = decoded.email.toLowerCase().trim();
     const fullName = decoded.name?.trim() || email.split('@')[0] || 'کاربر';
 
     const [userRow] = await db
