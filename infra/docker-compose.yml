@@ -7,10 +7,13 @@ services:
       POSTGRES_USER: ${SQL_ADMIN_USER:?Set SQL_ADMIN_USER in .env}
       POSTGRES_PASSWORD: ${SQL_ADMIN_PASSWORD:?Set SQL_ADMIN_PASSWORD in .env}
       POSTGRES_DB: ${SQL_DB_NAME:?Set SQL_DB_NAME in .env}
+      APP_DB_USER: ${SQL_USER:?Set SQL_USER in .env}
+      APP_DB_PASSWORD: ${SQL_PASSWORD:?Set SQL_PASSWORD in .env}
     ports:
       - "${SQL_PUBLISHED_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./postgres-init/10-create-app-role.sh:/docker-entrypoint-initdb.d/10-create-app-role.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${SQL_ADMIN_USER} -d ${SQL_DB_NAME}"]
       interval: 10s
@@ -22,6 +25,8 @@ services:
     container_name: rayan_redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
     ports:
       - "${REDIS_PUBLISHED_PORT:-6379}:6379"
     volumes:
