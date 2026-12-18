@@ -4,15 +4,15 @@ services:
     container_name: rayan_postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${SQL_ADMIN_USER:-rayan_admin}
-      POSTGRES_PASSWORD: ${SQL_ADMIN_PASSWORD:-change_me_in_env}
-      POSTGRES_DB: ${SQL_DB_NAME:-rayan_digital_market}
+      POSTGRES_USER: ${SQL_ADMIN_USER:?Set SQL_ADMIN_USER in .env}
+      POSTGRES_PASSWORD: ${SQL_ADMIN_PASSWORD:?Set SQL_ADMIN_PASSWORD in .env}
+      POSTGRES_DB: ${SQL_DB_NAME:?Set SQL_DB_NAME in .env}
     ports:
-      - "5432:5432"
+      - "${SQL_PUBLISHED_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${SQL_ADMIN_USER:-rayan_admin} -d ${SQL_DB_NAME:-rayan_digital_market}"]
+      test: ["CMD-SHELL", "pg_isready -U ${SQL_ADMIN_USER} -d ${SQL_DB_NAME}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -21,12 +21,13 @@ services:
     image: redis:7-alpine
     container_name: rayan_redis
     restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
     ports:
-      - "6379:6379"
+      - "${REDIS_PUBLISHED_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a \"$REDIS_PASSWORD\" ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -37,11 +38,11 @@ services:
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-minioadmin_secret}
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:?Set S3_ACCESS_KEY_ID in .env}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:?Set S3_SECRET_ACCESS_KEY in .env}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "${S3_PUBLISHED_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PUBLISHED_PORT:-9001}:9001"
     volumes:
       - minio_data:/data
 
@@ -59,20 +60,27 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
+      APP_URL: ${APP_URL:?Set APP_URL in .env}
       SQL_HOST: postgres
-      SQL_USER: ${SQL_USER:-rayan_admin}
-      SQL_PASSWORD: ${SQL_PASSWORD:-change_me_in_env}
-      SQL_DB_NAME: ${SQL_DB_NAME:-rayan_digital_market}
-      SQL_ADMIN_USER: ${SQL_ADMIN_USER:-rayan_admin}
-      SQL_ADMIN_PASSWORD: ${SQL_ADMIN_PASSWORD:-change_me_in_env}
-      REDIS_URL: redis://redis:6379
+      SQL_PORT: 5432
+      SQL_USER: ${SQL_USER:?Set SQL_USER in .env}
+      SQL_PASSWORD: ${SQL_PASSWORD:?Set SQL_PASSWORD in .env}
+      SQL_DB_NAME: ${SQL_DB_NAME:?Set SQL_DB_NAME in .env}
+      SQL_ADMIN_USER: ${SQL_ADMIN_USER:?Set SQL_ADMIN_USER in .env}
+      SQL_ADMIN_PASSWORD: ${SQL_ADMIN_PASSWORD:?Set SQL_ADMIN_PASSWORD in .env}
+      SQL_SSL: "false"
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in .env}
+      PLATFORM_ADMIN_EMAIL: ${PLATFORM_ADMIN_EMAIL:-}
+      ADMIN_BOOTSTRAP_PASSCODE: ${ADMIN_BOOTSTRAP_PASSCODE:-}
       S3_ENDPOINT: http://minio:9000
       S3_REGION: us-east-1
-      S3_BUCKET: ${S3_BUCKET:-rayan-private-assets}
-      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
-      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin_secret}
+      S3_BUCKET: ${S3_BUCKET:?Set S3_BUCKET in .env}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?Set S3_ACCESS_KEY_ID in .env}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?Set S3_SECRET_ACCESS_KEY in .env}
     ports:
-      - "3000:3000"
+      - "${APP_PUBLISHED_PORT:-3000}:3000"
 
 volumes:
   postgres_data:
