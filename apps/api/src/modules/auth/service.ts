@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { Request } from 'express';
 import { appConfig } from '../../../../../packages/config/index.ts';
 import type { PermissionCode, RoleCode } from '../../../../../packages/contracts/index.ts';
@@ -8,6 +8,8 @@ import {
   passwordResetTokens,
   sessions,
   users,
+  roles,
+  userRoles,
 } from '../../../../../packages/database/index.ts';
 import { adminAuth } from '../../../../../src/lib/firebase-admin.ts';
 import { recordAuditLog } from '../../core/audit.ts';
@@ -479,41 +481,66 @@ export async function confirmPasswordReset(token: string, newPassword: string, r
 
 export async function bootstrapSuperAdmin(userId: number, passcode: string | undefined, req: Request) {
   await ensureRbacSeeded();
-  const existingAdmins = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.roleCode, 'super_admin'))
-    .limit(1);
-
-  if (existingAdmins.length > 0) {
-    throw new AppError(409, 'ADMIN_ALREADY_CLAIMED', 'مدیر ارشد کل قبلاً ثبت شده است.');
-  }
 
   const configuredPasscode = process.env['ADMIN_BOOTSTRAP_PASSCODE']?.trim();
   if (!configuredPasscode || configuredPasscode.length < 16 || !appConfig.platformAdminEmail) {
     throw new AppError(503, 'ADMIN_BOOTSTRAP_NOT_CONFIGURED', 'راه‌اندازی امن مدیر ارشد پیکربندی نشده است.');
   }
 
-  const [bootstrapUser] = await db
-    .select({ id: users.id, email: users.email })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  if (!bootstrapUser || bootstrapUser.email.toLowerCase() !== appConfig.platformAdminEmail) {
-    throw new AppError(403, 'BOOTSTRAP_EMAIL_NOT_ALLOWED', 'این حساب مجاز به راه‌اندازی مدیر ارشد نیست.');
+  if (!passcode || passcode.length !== configuredPasscode.length) {
+    throw new AppError(403, 'INVALID_BOOTSTRAP_PASSCODE', 'کد راه‌اندازی مدیر ارشد معتبر نیست.');
+  }
+  const passcodeMatches = crypto.timingSafeEqual(Buffer.from(passcode), Buffer.from(configuredPasscode));
+  if (!passcodeMatches) {
+    throw new AppError(403, 'INVALID_BOOTSTRAP_PASSCODE', 'کد راه‌اندازی مدیر ارشد معتبر نیست.');
   }
 
-  {
-    if (!passcode || passcode.length !== configuredPasscode.length) {
-      throw new AppError(403, 'INVALID_BOOTSTRAP_PASSCODE', 'کد راه‌اندازی مدیر ارشد معتبر نیست.');
-    }
-    const ok = crypto.timingSafeEqual(Buffer.from(passcode), Buffer.from(configuredPasscode));
-    if (!ok) {
-      throw new AppError(403, 'INVALID_BOOTSTRAP_PASSCODE', 'کد راه‌اندازی مدیر ارشد معتبر نیست.');
-    }
-  }
+  await db.transaction(async (tx) => {
+    // Serialize the one-time claim across application instances.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(73190421, 1)`);
 
-  await assignRoleToUser(userId, 'super_admin', userId);
+    const [existingAdmin] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.roleCode, 'super_admin'))
+      .limit(1);
+    if (existingAdmin) {
+      throw new AppError(409, 'ADMIN_ALREADY_CLAIMED', 'مدیر ارشد کل قبلاً ثبت شده است.');
+    }
+
+    const [bootstrapUser] = await tx
+      .select({ id: users.id, email: users.email, emailVerified: users.emailVerified })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    if (
+      !bootstrapUser ||
+      !bootstrapUser.emailVerified ||
+      bootstrapUser.email.toLowerCase() !== appConfig.platformAdminEmail
+    ) {
+      throw new AppError(403, 'BOOTSTRAP_EMAIL_NOT_ALLOWED', 'این حساب ایمیل تأییدشده مجاز برای راه‌اندازی مدیر ارشد نیست.');
+    }
+
+    const [superAdminRole] = await tx
+      .select({ id: roles.id })
+      .from(roles)
+      .where(eq(roles.code, 'super_admin'))
+      .limit(1);
+    if (!superAdminRole) {
+      throw new Error('The super_admin RBAC role has not been seeded.');
+    }
+
+    await tx
+      .update(users)
+      .set({ roleCode: 'super_admin', updatedAt: new Date() })
+      .where(eq(users.id, userId));
+
+    await tx
+      .insert(userRoles)
+      .values({ userId, roleId: superAdminRole.id, assignedBy: userId })
+      .onConflictDoNothing();
+  });
 
   await recordAuditLog({
     actorUserId: userId,
