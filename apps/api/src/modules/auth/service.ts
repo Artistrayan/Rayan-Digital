@@ -1,0 +1,537 @@
+import crypto from 'node:crypto';
+import { and, eq, gt, isNull } from 'drizzle-orm';
+import type { Request } from 'express';
+import { appConfig } from '../../../../../packages/config/index.ts';
+import type { PermissionCode, RoleCode } from '../../../../../packages/contracts/index.ts';
+import {
+  db,
+  passwordResetTokens,
+  sessions,
+  users,
+} from '../../../../../packages/database/index.ts';
+import { adminAuth } from '../../../../../src/lib/firebase-admin.ts';
+import { recordAuditLog } from '../../core/audit.ts';
+import { generateOpaqueToken, hashPassword, sha256Hex, verifyPassword } from '../../core/crypto.ts';
+import { AppError } from '../../core/errors.ts';
+import { assignRoleToUser, ensureRbacSeeded, getUserPermissions } from '../rbac/service.ts';
+
+export interface AuthenticatedContext {
+  user: {
+    id: number;
+    uid: string;
+    email: string;
+    fullName: string;
+    phone: string | null;
+    bio: string | null;
+    roleCode: RoleCode;
+    isActive: boolean;
+    emailVerified: boolean;
+    createdAt: Date;
+  };
+  permissions: PermissionCode[];
+  sessionId?: number;
+  csrfToken?: string;
+  authMethod: 'session' | 'firebase';
+}
+
+function sanitizeUser(u: typeof users.$inferSelect) {
+  return {
+    id: u.id,
+    uid: u.uid,
+    email: u.email,
+    fullName: u.fullName,
+    phone: u.phone,
+    bio: u.bio,
+    roleCode: u.roleCode as RoleCode,
+    isActive: u.isActive,
+    emailVerified: u.emailVerified,
+    createdAt: u.createdAt,
+  };
+}
+
+async function createSessionForUser(userId: number, req: Request) {
+  const rawToken = generateOpaqueToken(32);
+  const tokenHash = sha256Hex(rawToken);
+  const csrfToken = generateOpaqueToken(24);
+  const expiresAt = new Date(Date.now() + appConfig.sessionTtlDays * 24 * 60 * 60 * 1000);
+
+  const [session] = await db
+    .insert(sessions)
+    .values({
+      userId,
+      tokenHash,
+      csrfToken,
+      ipAddress: req.ip || req.socket.remoteAddress || null,
+      userAgent: req.headers['user-agent'] || null,
+      expiresAt,
+    })
+    .returning();
+
+  return { rawToken, csrfToken, session };
+}
+
+export async function registerUser(
+  input: { email: string; password: string; fullName: string; phone?: string },
+  req: Request,
+) {
+  await ensureRbacSeeded();
+  const normalizedEmail = input.email.toLowerCase().trim();
+
+  const existing = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, normalizedEmail))
+    .limit(1);
+
+  if (existing.length > 0) {
+    throw new AppError(409, 'EMAIL_EXISTS', 'کاربری با این ایمیل قبلاً ثبت‌نام کرده است.');
+  }
+
+  const passwordHash = await hashPassword(input.password);
+  const uid = `local_${crypto.randomUUID()}`;
+
+  const [created] = await db
+    .insert(users)
+    .values({
+      uid,
+      email: normalizedEmail,
+      passwordHash,
+      fullName: input.fullName.trim(),
+      phone: input.phone?.trim() || null,
+      roleCode: 'customer',
+      isActive: true,
+      emailVerified: false,
+      lastLoginAt: new Date(),
+    })
+    .returning();
+
+  await assignRoleToUser(created.id, 'customer', null);
+  const { rawToken, csrfToken, session } = await createSessionForUser(created.id, req);
+  const permissions = await getUserPermissions(created.id, created.roleCode);
+
+  await recordAuditLog({
+    actorUserId: created.id,
+    action: 'auth.register',
+    targetType: 'user',
+    targetId: created.id,
+    metadata: { email: created.email },
+    req,
+  });
+
+  return {
+    user: sanitizeUser(created),
+    permissions,
+    sessionToken: rawToken,
+    csrfToken,
+    sessionId: session.id,
+  };
+}
+
+export async function loginWithPassword(
+  input: { email: string; password: string },
+  req: Request,
+) {
+  await ensureRbacSeeded();
+  const normalizedEmail = input.email.toLowerCase().trim();
+
+  const [user] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, normalizedEmail))
+    .limit(1);
+
+  if (!user || !user.passwordHash) {
+    await recordAuditLog({
+      actorUserId: null,
+      action: 'auth.login_failed',
+      targetType: 'user',
+      targetId: normalizedEmail,
+      metadata: { reason: 'invalid_credentials' },
+      req,
+    });
+    throw new AppError(401, 'INVALID_CREDENTIALS', 'ایمیل یا رمز عبور اشتباه است.');
+  }
+
+  if (!user.isActive) {
+    throw new AppError(403, 'ACCOUNT_DISABLED', 'حساب کاربری غیرفعال شده است.');
+  }
+
+  const valid = await verifyPassword(input.password, user.passwordHash);
+  if (!valid) {
+    await recordAuditLog({
+      actorUserId: user.id,
+      action: 'auth.login_failed',
+      targetType: 'user',
+      targetId: user.id,
+      metadata: { reason: 'wrong_password' },
+      req,
+    });
+    throw new AppError(401, 'INVALID_CREDENTIALS', 'ایمیل یا رمز عبور اشتباه است.');
+  }
+
+  await db
+    .update(users)
+    .set({ lastLoginAt: new Date(), updatedAt: new Date() })
+    .where(eq(users.id, user.id));
+
+  const { rawToken, csrfToken, session } = await createSessionForUser(user.id, req);
+  const permissions = await getUserPermissions(user.id, user.roleCode);
+
+  await recordAuditLog({
+    actorUserId: user.id,
+    action: 'auth.login_success',
+    targetType: 'session',
+    targetId: session.id,
+    req,
+  });
+
+  return {
+    user: sanitizeUser(user),
+    permissions,
+    sessionToken: rawToken,
+    csrfToken,
+    sessionId: session.id,
+  };
+}
+
+export async function exchangeFirebaseToken(idToken: string, req: Request) {
+  await ensureRbacSeeded();
+  let decoded;
+  try {
+    decoded = await adminAuth.verifyIdToken(idToken);
+  } catch {
+    throw new AppError(401, 'INVALID_FIREBASE_TOKEN', 'توکن احراز هویت گوگل/فایربیس معتبر نیست.');
+  }
+
+  const email = (decoded.email || `${decoded.uid}@firebase.local`).toLowerCase().trim();
+  const fullName = decoded.name?.trim() || email.split('@')[0] || 'کاربر رایان مارکت';
+
+  const existingSuperAdmin = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.roleCode, 'super_admin'))
+    .limit(1);
+
+  const shouldGrantInitialSuperAdmin =
+    existingSuperAdmin.length === 0 && email === appConfig.platformAdminEmail;
+
+  const [existingByEmail] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, email))
+    .limit(1);
+
+  let userRow: typeof users.$inferSelect;
+  if (existingByEmail) {
+    const [updated] = await db
+      .update(users)
+      .set({
+        uid: decoded.uid,
+        emailVerified: Boolean(decoded.email_verified),
+        lastLoginAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, existingByEmail.id))
+      .returning();
+    userRow = updated;
+  } else {
+    const [inserted] = await db
+      .insert(users)
+      .values({
+        uid: decoded.uid,
+        email,
+        fullName,
+        roleCode: shouldGrantInitialSuperAdmin ? 'super_admin' : 'customer',
+        emailVerified: Boolean(decoded.email_verified),
+        isActive: true,
+        lastLoginAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: users.uid,
+        set: {
+          email,
+          lastLoginAt: new Date(),
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    userRow = inserted;
+    await assignRoleToUser(
+      userRow.id,
+      shouldGrantInitialSuperAdmin ? 'super_admin' : 'customer',
+      null,
+    );
+  }
+
+  if (!userRow.isActive) {
+    throw new AppError(403, 'ACCOUNT_DISABLED', 'حساب کاربری غیرفعال شده است.');
+  }
+
+  const { rawToken, csrfToken, session } = await createSessionForUser(userRow.id, req);
+  const permissions = await getUserPermissions(userRow.id, userRow.roleCode);
+
+  await recordAuditLog({
+    actorUserId: userRow.id,
+    action: 'auth.firebase_exchange',
+    targetType: 'session',
+    targetId: session.id,
+    req,
+  });
+
+  return {
+    user: sanitizeUser(userRow),
+    permissions,
+    sessionToken: rawToken,
+    csrfToken,
+    sessionId: session.id,
+  };
+}
+
+export async function resolveSessionFromToken(rawToken: string): Promise<AuthenticatedContext | null> {
+  const tokenHash = sha256Hex(rawToken);
+  const now = new Date();
+
+  const [row] = await db
+    .select({
+      session: sessions,
+      user: users,
+    })
+    .from(sessions)
+    .innerJoin(users, eq(sessions.userId, users.id))
+    .where(
+      and(
+        eq(sessions.tokenHash, tokenHash),
+        isNull(sessions.revokedAt),
+        gt(sessions.expiresAt, now),
+      ),
+    )
+    .limit(1);
+
+  if (!row || !row.user.isActive) {
+    return null;
+  }
+
+  const permissions = await getUserPermissions(row.user.id, row.user.roleCode);
+
+  return {
+    user: sanitizeUser(row.user),
+    permissions,
+    sessionId: row.session.id,
+    csrfToken: row.session.csrfToken,
+    authMethod: 'session',
+  };
+}
+
+export async function resolveFirebaseBearer(idToken: string): Promise<AuthenticatedContext | null> {
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    const email = (decoded.email || `${decoded.uid}@firebase.local`).toLowerCase().trim();
+    const fullName = decoded.name?.trim() || email.split('@')[0] || 'کاربر';
+
+    const [userRow] = await db
+      .insert(users)
+      .values({
+        uid: decoded.uid,
+        email,
+        fullName,
+        roleCode: 'customer',
+        emailVerified: Boolean(decoded.email_verified),
+        isActive: true,
+        lastLoginAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: users.uid,
+        set: { email, lastLoginAt: new Date(), updatedAt: new Date() },
+      })
+      .returning();
+
+    if (!userRow.isActive) return null;
+    const permissions = await getUserPermissions(userRow.id, userRow.roleCode);
+
+    return {
+      user: sanitizeUser(userRow),
+      permissions,
+      authMethod: 'firebase',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function listUserSessions(userId: number, currentSessionId?: number) {
+  const rows = await db
+    .select({
+      id: sessions.id,
+      ipAddress: sessions.ipAddress,
+      userAgent: sessions.userAgent,
+      expiresAt: sessions.expiresAt,
+      revokedAt: sessions.revokedAt,
+      createdAt: sessions.createdAt,
+    })
+    .from(sessions)
+    .where(eq(sessions.userId, userId));
+
+  return rows.map((r) => ({
+    ...r,
+    isCurrent: r.id === currentSessionId,
+    isActive: !r.revokedAt && r.expiresAt > new Date(),
+  }));
+}
+
+export async function revokeSessionById(userId: number, sessionId: number, req: Request): Promise<void> {
+  const [target] = await db
+    .select()
+    .from(sessions)
+    .where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId)))
+    .limit(1);
+
+  if (!target) {
+    throw new AppError(404, 'SESSION_NOT_FOUND', 'نشست مورد نظر یافت نشد.');
+  }
+
+  await db
+    .update(sessions)
+    .set({ revokedAt: new Date() })
+    .where(eq(sessions.id, sessionId));
+
+  await recordAuditLog({
+    actorUserId: userId,
+    action: 'auth.session_revoked',
+    targetType: 'session',
+    targetId: sessionId,
+    req,
+  });
+}
+
+export async function requestPasswordReset(email: string, req: Request) {
+  const normalized = email.toLowerCase().trim();
+  const [user] = await db.select().from(users).where(eq(users.email, normalized)).limit(1);
+
+  if (!user) {
+    return { issued: true, message: 'در صورت وجود حساب با این ایمیل، دستورالعمل بازیابی صادر شد.' };
+  }
+
+  const rawToken = generateOpaqueToken(24);
+  const tokenHash = sha256Hex(rawToken);
+  const expiresAt = new Date(Date.now() + appConfig.passwordResetTtlMinutes * 60 * 1000);
+
+  await db.insert(passwordResetTokens).values({
+    userId: user.id,
+    tokenHash,
+    expiresAt,
+  });
+
+  await recordAuditLog({
+    actorUserId: user.id,
+    action: 'auth.password_reset_requested',
+    targetType: 'user',
+    targetId: user.id,
+    req,
+  });
+
+  return {
+    issued: true,
+    message: 'توکن بازیابی رمز عبور صادر شد. برای ارسال ایمیل واقعی، سرویس SMTP را پیکربندی کنید.',
+    ...(appConfig.nodeEnv !== 'production' ? { developmentResetToken: rawToken } : {}),
+  };
+}
+
+export async function confirmPasswordReset(token: string, newPassword: string, req: Request) {
+  const tokenHash = sha256Hex(token);
+  const now = new Date();
+
+  const [record] = await db
+    .select()
+    .from(passwordResetTokens)
+    .where(
+      and(
+        eq(passwordResetTokens.tokenHash, tokenHash),
+        isNull(passwordResetTokens.usedAt),
+        gt(passwordResetTokens.expiresAt, now),
+      ),
+    )
+    .limit(1);
+
+  if (!record) {
+    throw new AppError(400, 'INVALID_RESET_TOKEN', 'توکن بازیابی نامعتبر یا منقضی شده است.');
+  }
+
+  const newHash = await hashPassword(newPassword);
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(users)
+      .set({ passwordHash: newHash, updatedAt: new Date() })
+      .where(eq(users.id, record.userId));
+
+    await tx
+      .update(passwordResetTokens)
+      .set({ usedAt: now })
+      .where(eq(passwordResetTokens.id, record.id));
+
+    await tx
+      .update(sessions)
+      .set({ revokedAt: now })
+      .where(and(eq(sessions.userId, record.userId), isNull(sessions.revokedAt)));
+  });
+
+  await recordAuditLog({
+    actorUserId: record.userId,
+    action: 'auth.password_reset_completed',
+    targetType: 'user',
+    targetId: record.userId,
+    req,
+  });
+
+  return { reset: true };
+}
+
+export async function bootstrapSuperAdmin(userId: number, passcode: string | undefined, req: Request) {
+  await ensureRbacSeeded();
+  const existingAdmins = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.roleCode, 'super_admin'))
+    .limit(1);
+
+  if (existingAdmins.length > 0) {
+    throw new AppError(409, 'ADMIN_ALREADY_CLAIMED', 'مدیر ارشد کل قبلاً ثبت شده است.');
+  }
+
+  const configuredPasscode = process.env['ADMIN_BOOTSTRAP_PASSCODE']?.trim();
+  if (configuredPasscode) {
+    if (!passcode || passcode.length !== configuredPasscode.length) {
+      throw new AppError(403, 'INVALID_BOOTSTRAP_PASSCODE', 'کد راه‌اندازی مدیر ارشد معتبر نیست.');
+    }
+    const ok = crypto.timingSafeEqual(Buffer.from(passcode), Buffer.from(configuredPasscode));
+    if (!ok) {
+      throw new AppError(403, 'INVALID_BOOTSTRAP_PASSCODE', 'کد راه‌اندازی مدیر ارشد معتبر نیست.');
+    }
+  }
+
+  await assignRoleToUser(userId, 'super_admin', userId);
+
+  await recordAuditLog({
+    actorUserId: userId,
+    action: 'rbac.super_admin_bootstrapped',
+    targetType: 'user',
+    targetId: userId,
+    req,
+  });
+
+  const permissions = await getUserPermissions(userId, 'super_admin');
+  return { roleCode: 'super_admin' as const, permissions };
+}
+
+export async function getSuperAdminClaimStatus() {
+  const existingAdmins = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.roleCode, 'super_admin'))
+    .limit(1);
+
+  return {
+    claimed: existingAdmins.length > 0,
+    requiresPasscode: Boolean(process.env['ADMIN_BOOTSTRAP_PASSCODE']?.trim()),
+  };
+}

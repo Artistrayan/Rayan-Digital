@@ -1,0 +1,106 @@
+import { Router } from 'express';
+import { and, eq, gt, sql } from 'drizzle-orm';
+import {
+  db,
+  deliveryRecords,
+  orderItems,
+  orders,
+  productAssets,
+} from '../../../../../packages/database/index.ts';
+import { recordAuditLog } from '../../core/audit.ts';
+import { sha256Hex } from '../../core/crypto.ts';
+import { AppError } from '../../core/errors.ts';
+import { requireAuth, type ApiRequest } from '../auth/middleware.ts';
+import { readPrivateAssetForDelivery } from './service.ts';
+
+export const storageRouter = Router();
+
+storageRouter.get('/download/:token', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const rawToken = String(req.params.token || '').trim();
+    if (rawToken.length < 16) {
+      throw new AppError(400, 'INVALID_DOWNLOAD_TOKEN', 'لینک دانلود معتبر نیست.');
+    }
+
+    const tokenHash = sha256Hex(rawToken);
+    const now = new Date();
+
+    const [record] = await db
+      .select({
+        delivery: deliveryRecords,
+        item: orderItems,
+        order: orders,
+        asset: productAssets,
+      })
+      .from(deliveryRecords)
+      .innerJoin(orderItems, eq(deliveryRecords.orderItemId, orderItems.id))
+      .innerJoin(orders, eq(orderItems.orderId, orders.id))
+      .leftJoin(productAssets, eq(deliveryRecords.assetId, productAssets.id))
+      .where(
+        and(
+          eq(deliveryRecords.downloadTokenHash, tokenHash),
+          gt(deliveryRecords.downloadExpiresAt, now),
+        ),
+      )
+      .limit(1);
+
+    if (!record) {
+      throw new AppError(404, 'DOWNLOAD_LINK_EXPIRED', 'لینک دانلود نامعتبر یا منقضی شده است.');
+    }
+
+    const isAdmin = req.auth!.permissions.includes('admin:orders_manage');
+    if (record.order.buyerId !== req.auth!.user.id && !isAdmin) {
+      throw new AppError(403, 'FORBIDDEN', 'شما مجوز دریافت این فایل را ندارید.');
+    }
+
+    if (record.order.paymentStatus !== 'verified') {
+      throw new AppError(403, 'ORDER_NOT_PAID', 'پرداخت این سفارش هنوز تأیید نشده است.');
+    }
+
+    if (record.delivery.downloadCount >= record.delivery.maxDownloads) {
+      throw new AppError(403, 'DOWNLOAD_LIMIT_REACHED', 'سقف تعداد دفعات دانلود این فایل تکمیل شده است.');
+    }
+
+    if (!record.asset) {
+      throw new AppError(404, 'ASSET_NOT_FOUND', 'فایل متصل به این تحویل یافت نشد.');
+    }
+
+    await db
+      .update(deliveryRecords)
+      .set({
+        downloadCount: sql`${deliveryRecords.downloadCount} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(eq(deliveryRecords.id, record.delivery.id));
+
+    await recordAuditLog({
+      actorUserId: req.auth!.user.id,
+      action: 'delivery.asset_downloaded',
+      targetType: 'delivery_record',
+      targetId: record.delivery.id,
+      metadata: { assetId: record.asset.id, orderId: record.order.id },
+      req,
+    });
+
+    const loaded = await readPrivateAssetForDelivery({
+      storageDriver: record.asset.storageDriver,
+      storageKey: record.asset.storageKey,
+      originalFilename: record.asset.originalFilename,
+    });
+
+    if (loaded.type === 'presigned_url') {
+      res.redirect(302, loaded.url);
+      return;
+    }
+
+    res.setHeader('Content-Type', record.asset.mimeType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${encodeURIComponent(loaded.filename)}"`,
+    );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(loaded.buffer);
+  } catch (err) {
+    next(err);
+  }
+});

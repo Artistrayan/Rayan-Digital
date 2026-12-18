@@ -1,0 +1,200 @@
+import { Router } from 'express';
+import { and, eq } from 'drizzle-orm';
+import { appConfig } from '../../../../../packages/config/index.ts';
+import {
+  db,
+  orders,
+  orderStatusHistory,
+  paymentTransactions,
+} from '../../../../../packages/database/index.ts';
+import {
+  initiatePaymentSchema,
+  paymentCallbackSchema,
+} from '../../../../../packages/validation/index.ts';
+import { recordAuditLog } from '../../core/audit.ts';
+import { AppError, sendSuccess } from '../../core/errors.ts';
+import { requireAuth, type ApiRequest } from '../auth/middleware.ts';
+import { finalizeVerifiedOrderPayment } from '../orders/service.ts';
+import { getPaymentProviderAdapter } from './adapter.ts';
+
+export const paymentsRouter = Router();
+
+paymentsRouter.get('/provider-status', (_req, res) => {
+  const adapter = getPaymentProviderAdapter();
+  sendSuccess(res, {
+    provider: adapter.providerName,
+    configured: adapter.isConfigured(),
+  });
+});
+
+paymentsRouter.post('/initiate', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const parsed = initiatePaymentSchema.parse(req.body);
+    const [order] = await db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.id, parsed.orderId), eq(orders.buyerId, req.auth!.user.id)))
+      .limit(1);
+
+    if (!order) {
+      throw new AppError(404, 'ORDER_NOT_FOUND', 'سفارش یافت نشد.');
+    }
+    if (order.paymentStatus === 'verified') {
+      throw new AppError(409, 'ORDER_ALREADY_PAID', 'این سفارش قبلاً پرداخت شده است.');
+    }
+    if (order.status === 'cancelled') {
+      throw new AppError(400, 'ORDER_CANCELLED', 'سفارش لغو شده قابل پرداخت نیست.');
+    }
+
+    const existingTx = await db
+      .select()
+      .from(paymentTransactions)
+      .where(eq(paymentTransactions.idempotencyKey, parsed.idempotencyKey))
+      .limit(1);
+
+    if (existingTx.length > 0) {
+      sendSuccess(res, { transaction: existingTx[0] });
+      return;
+    }
+
+    const adapter = getPaymentProviderAdapter();
+    const callbackUrl = `${appConfig.payment.callbackBaseUrl.replace(/\/+$/, '')}/api/v1/payments/callback`;
+
+    const gatewayResult = await adapter.initiatePayment({
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      amountIrr: order.totalIrr,
+      callbackUrl,
+      description: `پرداخت سفارش ${order.orderNumber} در Rayan Digital Market`,
+      buyerEmail: req.auth!.user.email,
+      buyerPhone: req.auth!.user.phone,
+    });
+
+    const [txRecord] = await db
+      .insert(paymentTransactions)
+      .values({
+        orderId: order.id,
+        userId: req.auth!.user.id,
+        provider: gatewayResult.provider,
+        authority: gatewayResult.authority,
+        amountIrr: order.totalIrr,
+        status: 'initiated',
+        idempotencyKey: parsed.idempotencyKey,
+        rawGatewayResponse: gatewayResult.rawResponse,
+      })
+      .returning();
+
+    await db
+      .update(orders)
+      .set({ paymentStatus: 'pending_gateway', updatedAt: new Date() })
+      .where(eq(orders.id, order.id));
+
+    await recordAuditLog({
+      actorUserId: req.auth!.user.id,
+      action: 'payment.initiated',
+      targetType: 'payment_transaction',
+      targetId: txRecord.id,
+      metadata: { provider: gatewayResult.provider, authority: gatewayResult.authority },
+      req,
+    });
+
+    sendSuccess(res, {
+      transaction: txRecord,
+      redirectUrl: gatewayResult.redirectUrl,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+paymentsRouter.post('/callback', async (req, res, next) => {
+  try {
+    const parsed = paymentCallbackSchema.parse(req.body);
+    const [txRecord] = await db
+      .select()
+      .from(paymentTransactions)
+      .where(eq(paymentTransactions.authority, parsed.authority))
+      .limit(1);
+
+    if (!txRecord) {
+      throw new AppError(404, 'PAYMENT_TX_NOT_FOUND', 'تراکنش پرداخت یافت نشد.');
+    }
+
+    if (txRecord.status === 'verified') {
+      sendSuccess(res, { verified: true, alreadyVerified: true, orderId: txRecord.orderId });
+      return;
+    }
+
+    if (parsed.status.toUpperCase() !== 'OK') {
+      await db
+        .update(paymentTransactions)
+        .set({ status: 'failed', updatedAt: new Date() })
+        .where(eq(paymentTransactions.id, txRecord.id));
+
+      await db
+        .update(orders)
+        .set({ paymentStatus: 'failed', updatedAt: new Date() })
+        .where(eq(orders.id, txRecord.orderId));
+
+      sendSuccess(res, { verified: false, orderId: txRecord.orderId });
+      return;
+    }
+
+    const adapter = getPaymentProviderAdapter();
+    const verifyRes = await adapter.verifyPayment({
+      authority: txRecord.authority,
+      amountIrr: txRecord.amountIrr,
+    });
+
+    if (!verifyRes.verified) {
+      await db
+        .update(paymentTransactions)
+        .set({
+          status: 'failed',
+          rawGatewayResponse: verifyRes.rawResponse,
+          updatedAt: new Date(),
+        })
+        .where(eq(paymentTransactions.id, txRecord.id));
+
+      await db.insert(orderStatusHistory).values({
+        orderId: txRecord.orderId,
+        fromStatus: 'pending_payment',
+        toStatus: 'pending_payment',
+        changedBy: null,
+        note: 'تأیید تراکنش در درگاه پرداخت ناموفق بود.',
+      });
+
+      throw new AppError(402, 'PAYMENT_VERIFICATION_FAILED', 'تأیید پرداخت توسط درگاه بانکی رد شد.');
+    }
+
+    await db
+      .update(paymentTransactions)
+      .set({
+        status: 'verified',
+        referenceId: verifyRes.referenceId || parsed.referenceId || null,
+        rawGatewayResponse: verifyRes.rawResponse,
+        verifiedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(paymentTransactions.id, txRecord.id));
+
+    await finalizeVerifiedOrderPayment(txRecord.orderId, txRecord.userId);
+
+    await recordAuditLog({
+      actorUserId: txRecord.userId,
+      action: 'payment.verified',
+      targetType: 'order',
+      targetId: txRecord.orderId,
+      metadata: { referenceId: verifyRes.referenceId, authority: txRecord.authority },
+      req,
+    });
+
+    sendSuccess(res, {
+      verified: true,
+      orderId: txRecord.orderId,
+      referenceId: verifyRes.referenceId,
+    });
+  } catch (err) {
+    next(err);
+  }
+});

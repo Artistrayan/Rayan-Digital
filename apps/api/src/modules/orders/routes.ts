@@ -1,0 +1,433 @@
+import { Router } from 'express';
+import { and, desc, eq } from 'drizzle-orm';
+import {
+  cartItems,
+  db,
+  deliveryRecords,
+  disputes,
+  orderItems,
+  orders,
+  orderStatusHistory,
+  products,
+  refundRequests,
+  sellers,
+} from '../../../../../packages/database/index.ts';
+import {
+  addToCartSchema,
+  createOrderSchema,
+  disputeCreateSchema,
+  manualFulfillmentSubmitSchema,
+  refundRequestSchema,
+} from '../../../../../packages/validation/index.ts';
+import { recordAuditLog } from '../../core/audit.ts';
+import { encryptSensitiveText } from '../../core/crypto.ts';
+import { AppError, sendSuccess } from '../../core/errors.ts';
+import { requireAuth, requirePermission, type ApiRequest } from '../auth/middleware.ts';
+import {
+  createOrderFromCart,
+  generateFreshDownloadLinkForBuyer,
+  getOrderDetailsForUser,
+} from './service.ts';
+
+export const cartRouter = Router();
+export const ordersRouter = Router();
+
+cartRouter.get('/', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const rows = await db
+      .select({
+        id: cartItems.id,
+        productId: cartItems.productId,
+        quantity: cartItems.quantity,
+        buyerNotes: cartItems.buyerNotes,
+        title: products.title,
+        slug: products.slug,
+        priceIrr: products.priceIrr,
+        productType: products.productType,
+        deliveryType: products.deliveryType,
+        status: products.status,
+      })
+      .from(cartItems)
+      .innerJoin(products, eq(cartItems.productId, products.id))
+      .where(eq(cartItems.userId, req.auth!.user.id));
+
+    const totalIrr = rows.reduce((sum, r) => sum + r.priceIrr * r.quantity, 0);
+    sendSuccess(res, { items: rows, totalIrr });
+  } catch (err) {
+    next(err);
+  }
+});
+
+cartRouter.post('/', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const parsed = addToCartSchema.parse(req.body);
+    const [product] = await db
+      .select()
+      .from(products)
+      .where(eq(products.id, parsed.productId))
+      .limit(1);
+
+    if (!product || product.status !== 'approved') {
+      throw new AppError(404, 'PRODUCT_NOT_AVAILABLE', 'محصول مورد نظر در دسترس نیست.');
+    }
+
+    const [saved] = await db
+      .insert(cartItems)
+      .values({
+        userId: req.auth!.user.id,
+        productId: parsed.productId,
+        quantity: parsed.quantity,
+        buyerNotes: parsed.buyerNotes || null,
+      })
+      .onConflictDoUpdate({
+        target: [cartItems.userId, cartItems.productId],
+        set: {
+          quantity: parsed.quantity,
+          buyerNotes: parsed.buyerNotes || null,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+
+    sendSuccess(res, { item: saved }, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+cartRouter.delete('/:productId', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const productId = Number(req.params.productId);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه محصول نامعتبر است.');
+    }
+    await db
+      .delete(cartItems)
+      .where(and(eq(cartItems.userId, req.auth!.user.id), eq(cartItems.productId, productId)));
+    sendSuccess(res, { removed: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+ordersRouter.get('/', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const rows = await db
+      .select()
+      .from(orders)
+      .where(eq(orders.buyerId, req.auth!.user.id))
+      .orderBy(desc(orders.createdAt));
+
+    sendSuccess(res, { orders: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+ordersRouter.post('/', requireAuth, requirePermission('orders:create'), async (req: ApiRequest, res, next) => {
+  try {
+    const parsed = createOrderSchema.parse(req.body);
+    const result = await createOrderFromCart(req.auth!.user.id, parsed, req);
+    sendSuccess(res, result, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+ordersRouter.get('/:id', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه سفارش نامعتبر است.');
+    }
+    const isAdmin = req.auth!.permissions.includes('admin:orders_manage');
+    const details = await getOrderDetailsForUser(orderId, req.auth!.user.id, isAdmin);
+    sendSuccess(res, details);
+  } catch (err) {
+    next(err);
+  }
+});
+
+ordersRouter.post('/:id/cancel', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه سفارش نامعتبر است.');
+    }
+
+    const [order] = await db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.id, orderId), eq(orders.buyerId, req.auth!.user.id)))
+      .limit(1);
+
+    if (!order) {
+      throw new AppError(404, 'ORDER_NOT_FOUND', 'سفارش یافت نشد.');
+    }
+    if (order.paymentStatus === 'verified' || order.status !== 'pending_payment') {
+      throw new AppError(400, 'ORDER_CANNOT_CANCEL', 'فقط سفارش‌های در انتظار پرداخت قابل لغو هستند.');
+    }
+
+    const [updated] = await db
+      .update(orders)
+      .set({ status: 'cancelled', cancelledAt: new Date(), updatedAt: new Date() })
+      .where(eq(orders.id, orderId))
+      .returning();
+
+    await db.insert(orderStatusHistory).values({
+      orderId,
+      fromStatus: order.status,
+      toStatus: 'cancelled',
+      changedBy: req.auth!.user.id,
+      note: 'لغو سفارش توسط خریدار',
+    });
+
+    await recordAuditLog({
+      actorUserId: req.auth!.user.id,
+      action: 'order.cancelled',
+      targetType: 'order',
+      targetId: orderId,
+      req,
+    });
+
+    sendSuccess(res, { order: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+ordersRouter.post('/:id/refund', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه سفارش نامعتبر است.');
+    }
+    const parsed = refundRequestSchema.parse(req.body);
+
+    const [order] = await db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.id, orderId), eq(orders.buyerId, req.auth!.user.id)))
+      .limit(1);
+
+    if (!order) {
+      throw new AppError(404, 'ORDER_NOT_FOUND', 'سفارش یافت نشد.');
+    }
+    if (order.paymentStatus !== 'verified') {
+      throw new AppError(400, 'ORDER_NOT_PAID', 'برای سفارش پرداخت‌نشده امکان درخواست بازپرداخت وجود ندارد.');
+    }
+
+    const [refund] = await db
+      .insert(refundRequests)
+      .values({
+        orderId,
+        requestedBy: req.auth!.user.id,
+        reason: parsed.reason,
+        amountIrr: order.totalIrr,
+        status: 'pending',
+      })
+      .returning();
+
+    await db
+      .update(orders)
+      .set({ status: 'refund_requested', updatedAt: new Date() })
+      .where(eq(orders.id, orderId));
+
+    await db.insert(orderStatusHistory).values({
+      orderId,
+      fromStatus: order.status,
+      toStatus: 'refund_requested',
+      changedBy: req.auth!.user.id,
+      note: parsed.reason,
+    });
+
+    sendSuccess(res, { refundRequest: refund }, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+ordersRouter.post('/items/:itemId/download-link', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const itemId = Number(req.params.itemId);
+    const assetId = Number(req.body?.assetId);
+    if (!Number.isInteger(itemId) || !Number.isInteger(assetId)) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه آیتم یا فایل نامعتبر است.');
+    }
+    const isAdmin = req.auth!.permissions.includes('admin:orders_manage');
+    const link = await generateFreshDownloadLinkForBuyer(itemId, assetId, req.auth!.user.id, isAdmin);
+    sendSuccess(res, link);
+  } catch (err) {
+    next(err);
+  }
+});
+
+ordersRouter.post(
+  '/items/:itemId/fulfill',
+  requireAuth,
+  requirePermission('seller:fulfill_orders'),
+  async (req: ApiRequest, res, next) => {
+    try {
+      const itemId = Number(req.params.itemId);
+      if (!Number.isInteger(itemId) || itemId <= 0) {
+        throw new AppError(400, 'INVALID_ID', 'شناسه آیتم سفارش نامعتبر است.');
+      }
+      const parsed = manualFulfillmentSubmitSchema.parse(req.body);
+
+      const [item] = await db
+        .select({ item: orderItems, order: orders })
+        .from(orderItems)
+        .innerJoin(orders, eq(orderItems.orderId, orders.id))
+        .where(eq(orderItems.id, itemId))
+        .limit(1);
+
+      if (!item) {
+        throw new AppError(404, 'ORDER_ITEM_NOT_FOUND', 'آیتم سفارش یافت نشد.');
+      }
+      if (item.order.paymentStatus !== 'verified') {
+        throw new AppError(400, 'ORDER_NOT_PAID', 'تحویل فقط برای سفارش‌های پرداخت‌شده مجاز است.');
+      }
+
+      const isAdmin = req.auth!.permissions.includes('admin:orders_manage');
+      if (!isAdmin) {
+        const [seller] = await db
+          .select()
+          .from(sellers)
+          .where(eq(sellers.userId, req.auth!.user.id))
+          .limit(1);
+        if (!seller || item.item.sellerId !== seller.id) {
+          throw new AppError(403, 'FORBIDDEN', 'شما فروشنده این آیتم نیستید.');
+        }
+      }
+
+      const [delivery] = await db
+        .insert(deliveryRecords)
+        .values({
+          orderItemId: itemId,
+          deliveryMode: 'manual_fulfillment',
+          assetId: parsed.assetId ?? null,
+          payloadCiphertext: parsed.deliveryPayload
+            ? encryptSensitiveText(parsed.deliveryPayload)
+            : null,
+          sellerMessage: parsed.message,
+          deliveredBy: req.auth!.user.id,
+        })
+        .returning();
+
+      await db
+        .update(orderItems)
+        .set({ deliveryStatus: 'seller_submitted' })
+        .where(eq(orderItems.id, itemId));
+
+      await db
+        .update(orders)
+        .set({ status: 'delivered', updatedAt: new Date() })
+        .where(eq(orders.id, item.order.id));
+
+      await db.insert(orderStatusHistory).values({
+        orderId: item.order.id,
+        fromStatus: item.order.status,
+        toStatus: 'delivered',
+        changedBy: req.auth!.user.id,
+        note: 'ارسال تحویل دستی توسط فروشنده',
+      });
+
+      sendSuccess(res, { deliveryId: delivery.id, deliveryStatus: 'seller_submitted' });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+ordersRouter.post('/items/:itemId/confirm', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const itemId = Number(req.params.itemId);
+    if (!Number.isInteger(itemId) || itemId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه آیتم نامعتبر است.');
+    }
+
+    const [row] = await db
+      .select({ item: orderItems, order: orders })
+      .from(orderItems)
+      .innerJoin(orders, eq(orderItems.orderId, orders.id))
+      .where(eq(orderItems.id, itemId))
+      .limit(1);
+
+    if (!row || row.order.buyerId !== req.auth!.user.id) {
+      throw new AppError(403, 'FORBIDDEN', 'فقط خریدار مجاز به تأیید دریافت است.');
+    }
+
+    await db
+      .update(orderItems)
+      .set({ deliveryStatus: 'buyer_confirmed' })
+      .where(eq(orderItems.id, itemId));
+
+    await db
+      .update(deliveryRecords)
+      .set({ buyerConfirmedAt: new Date(), updatedAt: new Date() })
+      .where(eq(deliveryRecords.orderItemId, itemId));
+
+    await db
+      .update(orders)
+      .set({ status: 'completed', updatedAt: new Date() })
+      .where(eq(orders.id, row.order.id));
+
+    await db.insert(orderStatusHistory).values({
+      orderId: row.order.id,
+      fromStatus: row.order.status,
+      toStatus: 'completed',
+      changedBy: req.auth!.user.id,
+      note: 'تأیید دریافت محصول توسط خریدار',
+    });
+
+    sendSuccess(res, { confirmed: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+ordersRouter.post('/items/:itemId/dispute', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const itemId = Number(req.params.itemId);
+    if (!Number.isInteger(itemId) || itemId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه آیتم نامعتبر است.');
+    }
+    const parsed = disputeCreateSchema.parse(req.body);
+
+    const [row] = await db
+      .select({ item: orderItems, order: orders })
+      .from(orderItems)
+      .innerJoin(orders, eq(orderItems.orderId, orders.id))
+      .where(eq(orderItems.id, itemId))
+      .limit(1);
+
+    if (!row || row.order.buyerId !== req.auth!.user.id) {
+      throw new AppError(403, 'FORBIDDEN', 'فقط خریدار مجاز به ثبت اختلاف است.');
+    }
+
+    const [dispute] = await db
+      .insert(disputes)
+      .values({
+        orderId: row.order.id,
+        orderItemId: itemId,
+        openedBy: req.auth!.user.id,
+        reason: parsed.reason,
+        status: 'open',
+      })
+      .returning();
+
+    await db
+      .update(orderItems)
+      .set({ deliveryStatus: 'disputed' })
+      .where(eq(orderItems.id, itemId));
+
+    await db
+      .update(orders)
+      .set({ status: 'disputed', updatedAt: new Date() })
+      .where(eq(orders.id, row.order.id));
+
+    sendSuccess(res, { dispute }, 201);
+  } catch (err) {
+    next(err);
+  }
+});

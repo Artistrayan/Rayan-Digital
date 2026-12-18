@@ -1,0 +1,359 @@
+import { Router } from 'express';
+import { desc, eq } from 'drizzle-orm';
+import { z } from 'zod';
+import {
+  categories,
+  db,
+  licenseKeys,
+  productAssets,
+  products,
+  sellers,
+} from '../../../../../packages/database/index.ts';
+import {
+  addLicenseKeysSchema,
+  adminReviewProductSchema,
+  createProductSchema,
+  updateProductSchema,
+  validateProductAttributesAgainstSchema,
+} from '../../../../../packages/validation/index.ts';
+import { categoryAttributes } from '../../../../../packages/database/index.ts';
+import { recordAuditLog } from '../../core/audit.ts';
+import { AppError, sendSuccess } from '../../core/errors.ts';
+import { authenticateOptional, requireAuth, requirePermission, type ApiRequest } from '../auth/middleware.ts';
+import {
+  addLicenseKeysToProduct,
+  attachPrivateAssetToProduct,
+  createProductRecord,
+  listPublicProducts,
+} from './service.ts';
+
+export const productsRouter = Router();
+
+const uploadAssetSchema = z.object({
+  filename: z.string().trim().min(3).max(200),
+  mimeType: z.string().trim().min(3).max(120),
+  contentBase64: z.string().min(4),
+});
+
+productsRouter.get('/', authenticateOptional, async (req: ApiRequest, res, next) => {
+  try {
+    const dynamicAttrs: Record<string, string> = {};
+    for (const [k, v] of Object.entries(req.query)) {
+      if (k.startsWith('attr_') && typeof v === 'string' && v.trim()) {
+        dynamicAttrs[k.slice(5)] = v.trim();
+      }
+    }
+
+    const isAdmin = Boolean(req.auth?.permissions.includes('admin:products_review'));
+    const includeAllStatuses = req.query.includeAllStatuses === 'true' && isAdmin;
+
+    const result = await listPublicProducts({
+      categorySlug: typeof req.query.category === 'string' ? req.query.category : undefined,
+      productType: typeof req.query.productType === 'string' ? req.query.productType : undefined,
+      deliveryType: typeof req.query.deliveryType === 'string' ? req.query.deliveryType : undefined,
+      search: typeof req.query.search === 'string' ? req.query.search : undefined,
+      sellerSlug: typeof req.query.seller === 'string' ? req.query.seller : undefined,
+      minPriceIrr: req.query.minPriceIrr ? Number(req.query.minPriceIrr) : undefined,
+      maxPriceIrr: req.query.maxPriceIrr ? Number(req.query.maxPriceIrr) : undefined,
+      includeAllStatuses,
+      dynamicAttrs,
+      page: req.query.page ? Number(req.query.page) : 1,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : 24,
+    });
+
+    sendSuccess(res, { products: result.items }, 200, {
+      page: result.page,
+      pageSize: result.pageSize,
+      total: result.total,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+productsRouter.get('/mine', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const [seller] = await db
+      .select()
+      .from(sellers)
+      .where(eq(sellers.userId, req.auth!.user.id))
+      .limit(1);
+
+    if (!seller) {
+      sendSuccess(res, { products: [] });
+      return;
+    }
+
+    const rows = await db
+      .select({
+        id: products.id,
+        title: products.title,
+        slug: products.slug,
+        productType: products.productType,
+        deliveryType: products.deliveryType,
+        priceIrr: products.priceIrr,
+        status: products.status,
+        salesCount: products.salesCount,
+        reviewNote: products.reviewNote,
+        createdAt: products.createdAt,
+      })
+      .from(products)
+      .where(eq(products.sellerId, seller.id))
+      .orderBy(desc(products.createdAt));
+
+    sendSuccess(res, { products: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+productsRouter.get('/:slug', authenticateOptional, async (req: ApiRequest, res, next) => {
+  try {
+    const [row] = await db
+      .select({
+        id: products.id,
+        sellerId: products.sellerId,
+        isPlatformOwned: products.isPlatformOwned,
+        categoryId: products.categoryId,
+        categoryNameFa: categories.nameFa,
+        categorySlug: categories.slug,
+        sellerShopName: sellers.shopName,
+        sellerShopSlug: sellers.shopSlug,
+        title: products.title,
+        slug: products.slug,
+        summary: products.summary,
+        description: products.description,
+        productType: products.productType,
+        deliveryType: products.deliveryType,
+        priceIrr: products.priceIrr,
+        compareAtPriceIrr: products.compareAtPriceIrr,
+        status: products.status,
+        attributes: products.attributes,
+        manualInstructions: products.manualInstructions,
+        salesCount: products.salesCount,
+        createdAt: products.createdAt,
+      })
+      .from(products)
+      .innerJoin(categories, eq(products.categoryId, categories.id))
+      .leftJoin(sellers, eq(products.sellerId, sellers.id))
+      .where(eq(products.slug, req.params.slug))
+      .limit(1);
+
+    if (!row) {
+      throw new AppError(404, 'PRODUCT_NOT_FOUND', 'محصول مورد نظر یافت نشد.');
+    }
+
+    const isAdmin = Boolean(req.auth?.permissions.includes('admin:products_review'));
+    if (row.status !== 'approved' && !isAdmin) {
+      let isOwner = false;
+      if (req.auth && row.sellerId) {
+        const [seller] = await db
+          .select({ id: sellers.id })
+          .from(sellers)
+          .where(eq(sellers.userId, req.auth.user.id))
+          .limit(1);
+        isOwner = seller?.id === row.sellerId;
+      }
+      if (!isOwner) {
+        throw new AppError(404, 'PRODUCT_NOT_FOUND', 'محصول مورد نظر یافت نشد.');
+      }
+    }
+
+    const assets = await db
+      .select({
+        id: productAssets.id,
+        originalFilename: productAssets.originalFilename,
+        mimeType: productAssets.mimeType,
+        sizeBytes: productAssets.sizeBytes,
+      })
+      .from(productAssets)
+      .where(eq(productAssets.productId, row.id));
+
+    const availableKeys = await db
+      .select({ id: licenseKeys.id })
+      .from(licenseKeys)
+      .where(eq(licenseKeys.productId, row.id));
+
+    sendSuccess(res, {
+      product: {
+        ...row,
+        assetCount: assets.length,
+        hasLicenseKeyInventory: availableKeys.length > 0,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+productsRouter.post('/', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const canManageProducts =
+      req.auth!.permissions.includes('seller:manage_products') ||
+      req.auth!.permissions.includes('admin:products_review');
+
+    if (!canManageProducts) {
+      throw new AppError(403, 'FORBIDDEN', 'برای ثبت محصول باید فروشنده تأییدشده یا مدیر باشید.');
+    }
+
+    const parsed = createProductSchema.parse(req.body);
+    const created = await createProductRecord(
+      req.auth!.user.id,
+      req.auth!.permissions,
+      parsed,
+      req,
+    );
+    sendSuccess(res, { product: created }, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+productsRouter.patch('/:id', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const productId = Number(req.params.id);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه محصول نامعتبر است.');
+    }
+
+    const [existing] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
+    if (!existing) {
+      throw new AppError(404, 'PRODUCT_NOT_FOUND', 'محصول یافت نشد.');
+    }
+
+    const isAdmin = req.auth!.permissions.includes('admin:products_review');
+    if (!isAdmin) {
+      const [seller] = await db
+        .select()
+        .from(sellers)
+        .where(eq(sellers.userId, req.auth!.user.id))
+        .limit(1);
+      if (!seller || existing.sellerId !== seller.id) {
+        throw new AppError(403, 'FORBIDDEN', 'شما مجوز ویرایش این محصول را ندارید.');
+      }
+    }
+
+    const parsed = updateProductSchema.parse(req.body);
+    let nextAttributes = existing.attributes;
+    if (parsed.attributes) {
+      const targetCatId = parsed.categoryId ?? existing.categoryId;
+      const catAttrs = await db
+        .select()
+        .from(categoryAttributes)
+        .where(eq(categoryAttributes.categoryId, targetCatId));
+      const check = validateProductAttributesAgainstSchema(parsed.attributes, catAttrs);
+      if (!check.valid) {
+        throw new AppError(400, 'INVALID_PRODUCT_ATTRIBUTES', 'ویژگی‌های محصول نامعتبر هستند.', check.errors);
+      }
+      nextAttributes = check.sanitized;
+    }
+
+    const [updated] = await db
+      .update(products)
+      .set({
+        ...(parsed.title !== undefined ? { title: parsed.title } : {}),
+        ...(parsed.summary !== undefined ? { summary: parsed.summary } : {}),
+        ...(parsed.description !== undefined ? { description: parsed.description } : {}),
+        ...(parsed.priceIrr !== undefined ? { priceIrr: parsed.priceIrr } : {}),
+        ...(parsed.compareAtPriceIrr !== undefined ? { compareAtPriceIrr: parsed.compareAtPriceIrr } : {}),
+        ...(parsed.categoryId !== undefined ? { categoryId: parsed.categoryId } : {}),
+        ...(parsed.productType !== undefined ? { productType: parsed.productType } : {}),
+        ...(parsed.deliveryType !== undefined ? { deliveryType: parsed.deliveryType } : {}),
+        ...(parsed.manualInstructions !== undefined ? { manualInstructions: parsed.manualInstructions } : {}),
+        attributes: nextAttributes,
+        updatedAt: new Date(),
+      })
+      .where(eq(products.id, productId))
+      .returning();
+
+    const { autoPayloadTemplate: _hidden, ...safeUpdated } = updated;
+    sendSuccess(res, { product: safeUpdated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+productsRouter.patch(
+  '/:id/review',
+  requireAuth,
+  requirePermission('admin:products_review'),
+  async (req: ApiRequest, res, next) => {
+    try {
+      const productId = Number(req.params.id);
+      if (!Number.isInteger(productId) || productId <= 0) {
+        throw new AppError(400, 'INVALID_ID', 'شناسه محصول نامعتبر است.');
+      }
+      const parsed = adminReviewProductSchema.parse(req.body);
+
+      const [updated] = await db
+        .update(products)
+        .set({
+          status: parsed.status,
+          reviewNote: parsed.reviewNote ?? null,
+          reviewedBy: req.auth!.user.id,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(products.id, productId))
+        .returning();
+
+      if (!updated) {
+        throw new AppError(404, 'PRODUCT_NOT_FOUND', 'محصول یافت نشد.');
+      }
+
+      await recordAuditLog({
+        actorUserId: req.auth!.user.id,
+        action: 'product.reviewed',
+        targetType: 'product',
+        targetId: productId,
+        metadata: { status: parsed.status, reviewNote: parsed.reviewNote },
+        req,
+      });
+
+      const { autoPayloadTemplate: _hidden, ...safeUpdated } = updated;
+      sendSuccess(res, { product: safeUpdated });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+productsRouter.post('/:id/license-keys', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const productId = Number(req.params.id);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه محصول نامعتبر است.');
+    }
+    const parsed = addLicenseKeysSchema.parse(req.body);
+    const data = await addLicenseKeysToProduct(
+      productId,
+      req.auth!.user.id,
+      req.auth!.permissions,
+      parsed.keys,
+      req,
+    );
+    sendSuccess(res, data, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+productsRouter.post('/:id/assets', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const productId = Number(req.params.id);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه محصول نامعتبر است.');
+    }
+    const parsed = uploadAssetSchema.parse(req.body);
+    const asset = await attachPrivateAssetToProduct(
+      productId,
+      req.auth!.user.id,
+      req.auth!.permissions,
+      parsed,
+      req,
+    );
+    sendSuccess(res, { asset }, 201);
+  } catch (err) {
+    next(err);
+  }
+});

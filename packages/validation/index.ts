@@ -1,0 +1,327 @@
+import { z } from 'zod';
+import {
+  ATTRIBUTE_FIELD_TYPES,
+  DELIVERY_TYPES,
+  PRODUCT_STATUSES,
+  PRODUCT_TYPES,
+  ROLE_CODES,
+} from '../contracts/index.ts';
+
+export const registerSchema = z.object({
+  email: z.string().trim().email('ایمیل معتبر نیست').max(255),
+  password: z
+    .string()
+    .min(8, 'رمز عبور باید حداقل ۸ کاراکتر باشد')
+    .max(128, 'رمز عبور بیش از حد طولانی است'),
+  fullName: z.string().trim().min(2, 'نام و نام خانوادگی حداقل ۲ کاراکتر باشد').max(120),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^(\+98|0)?9\d{9}$/, 'شماره موبایل ایران معتبر نیست')
+    .optional()
+    .or(z.literal('')),
+});
+
+export const loginSchema = z.object({
+  email: z.string().trim().email('ایمیل معتبر نیست').max(255),
+  password: z.string().min(1, 'رمز عبور الزامی است').max(128),
+});
+
+export const firebaseExchangeSchema = z.object({
+  idToken: z.string().min(10, 'توکن احراز هویت نامعتبر است'),
+});
+
+export const updateProfileSchema = z.object({
+  fullName: z.string().trim().min(2).max(120).optional(),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^(\+98|0)?9\d{9}$/, 'شماره موبایل ایران معتبر نیست')
+    .optional()
+    .or(z.literal('')),
+  bio: z.string().trim().max(500).optional(),
+});
+
+export const passwordResetRequestSchema = z.object({
+  email: z.string().trim().email('ایمیل معتبر نیست').max(255),
+});
+
+export const passwordResetConfirmSchema = z.object({
+  token: z.string().trim().min(16, 'توکن بازیابی نامعتبر است'),
+  newPassword: z.string().min(8, 'رمز عبور باید حداقل ۸ کاراکتر باشد').max(128),
+});
+
+export const bootstrapAdminSchema = z.object({
+  passcode: z.string().min(8).max(128).optional(),
+});
+
+export const sellerApplySchema = z.object({
+  shopName: z.string().trim().min(3, 'نام فروشگاه حداقل ۳ کاراکتر باشد').max(120),
+  shopSlug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]+$/, 'شناسه فروشگاه فقط می‌تواند شامل حروف انگلیسی کوچک، عدد و خط تیره باشد')
+    .min(3)
+    .max(80),
+  description: z.string().trim().min(10, 'توضیحات فروشگاه حداقل ۱۰ کاراکتر باشد').max(2000),
+  nationalId: z
+    .string()
+    .trim()
+    .regex(/^\d{10}$/, 'کد ملی باید ۱۰ رقم باشد'),
+  shebaNumber: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^IR\d{24}$/, 'شماره شبا باید با IR و ۲۴ رقم باشد'),
+  supportPhone: z
+    .string()
+    .trim()
+    .regex(/^(\+98|0)?9\d{9}$/, 'شماره تماس معتبر نیست'),
+});
+
+export const sellerSettingsSchema = z.object({
+  shopName: z.string().trim().min(3).max(120).optional(),
+  description: z.string().trim().min(10).max(2000).optional(),
+  shebaNumber: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^IR\d{24}$/, 'شماره شبا معتبر نیست')
+    .optional(),
+  supportPhone: z
+    .string()
+    .trim()
+    .regex(/^(\+98|0)?9\d{9}$/, 'شماره تماس معتبر نیست')
+    .optional(),
+});
+
+export const adminReviewSellerSchema = z.object({
+  action: z.enum(['approve', 'reject', 'suspend', 'activate']),
+  kycStatus: z.enum(['verified', 'rejected']).optional(),
+  commissionBps: z.number().int().min(0).max(5000).optional(),
+  reviewNote: z.string().trim().max(500).optional(),
+});
+
+export const createCategorySchema = z.object({
+  parentId: z.number().int().positive().nullable().optional(),
+  nameFa: z.string().trim().min(2).max(120),
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]+$/, 'اسلاگ باید انگلیسی و بدون فاصله باشد')
+    .min(2)
+    .max(120),
+  description: z.string().trim().max(1000).optional(),
+  sortOrder: z.number().int().min(0).max(10000).default(0),
+  isActive: z.boolean().default(true),
+});
+
+export const updateCategorySchema = createCategorySchema.partial();
+
+export const createCategoryAttributeSchema = z.object({
+  key: z
+    .string()
+    .trim()
+    .regex(/^[a-z][a-z0-9_]*$/, 'کلید ویژگی باید انگلیسی و snake_case باشد')
+    .min(2)
+    .max(64),
+  labelFa: z.string().trim().min(2).max(120),
+  fieldType: z.enum(ATTRIBUTE_FIELD_TYPES),
+  isRequired: z.boolean().default(false),
+  isFilterable: z.boolean().default(false),
+  options: z
+    .array(
+      z.object({
+        label: z.string().trim().min(1).max(100),
+        value: z.string().trim().min(1).max(100),
+      }),
+    )
+    .nullable()
+    .optional(),
+  sortOrder: z.number().int().min(0).max(1000).default(0),
+});
+
+export const createProductSchema = z.object({
+  categoryId: z.number().int().positive(),
+  title: z.string().trim().min(3, 'عنوان محصول حداقل ۳ کاراکتر باشد').max(180),
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]+$/, 'اسلاگ باید انگلیسی باشد')
+    .min(3)
+    .max(180),
+  summary: z.string().trim().min(10).max(400),
+  description: z.string().trim().min(20).max(10000),
+  productType: z.enum(PRODUCT_TYPES),
+  deliveryType: z.enum(DELIVERY_TYPES),
+  priceIrr: z.number().int().min(10_000, 'حداقل قیمت ۱,۰۰۰ تومان (۱۰,۰۰۰ ریال) است').max(2_000_000_000),
+  compareAtPriceIrr: z.number().int().positive().nullable().optional(),
+  isPlatformOwned: z.boolean().optional(),
+  attributes: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string())])).default({}),
+  autoPayloadTemplate: z.string().trim().max(4000).optional(),
+  manualInstructions: z.string().trim().max(2000).optional(),
+  submitForReview: z.boolean().default(true),
+});
+
+export const updateProductSchema = createProductSchema.partial();
+
+export const adminReviewProductSchema = z.object({
+  status: z.enum(PRODUCT_STATUSES),
+  reviewNote: z.string().trim().max(500).optional(),
+});
+
+export const addLicenseKeysSchema = z.object({
+  keys: z.array(z.string().trim().min(4).max(500)).min(1).max(500),
+});
+
+export const addToCartSchema = z.object({
+  productId: z.number().int().positive(),
+  quantity: z.number().int().min(1).max(20).default(1),
+  buyerNotes: z.string().trim().max(1000).optional(),
+});
+
+export const createOrderSchema = z.object({
+  idempotencyKey: z.string().trim().min(8).max(128),
+  buyerNotes: z.string().trim().max(1000).optional(),
+});
+
+export const initiatePaymentSchema = z.object({
+  orderId: z.number().int().positive(),
+  idempotencyKey: z.string().trim().min(8).max(128),
+});
+
+export const paymentCallbackSchema = z.object({
+  authority: z.string().trim().min(4).max(255),
+  status: z.string().trim().min(1).max(64),
+  referenceId: z.string().trim().max(255).optional(),
+});
+
+export const manualFulfillmentSubmitSchema = z.object({
+  message: z.string().trim().min(2).max(4000),
+  deliveryPayload: z.string().trim().max(4000).optional(),
+  assetId: z.number().int().positive().optional(),
+});
+
+export const disputeCreateSchema = z.object({
+  reason: z.string().trim().min(10).max(2000),
+});
+
+export const disputeResolveSchema = z.object({
+  resolution: z.enum(['release_to_seller', 'refund_to_buyer']),
+  adminNote: z.string().trim().min(5).max(1000),
+});
+
+export const refundRequestSchema = z.object({
+  reason: z.string().trim().min(10).max(1000),
+});
+
+export const adminRefundActionSchema = z.object({
+  action: z.enum(['approve', 'reject']),
+  adminNote: z.string().trim().max(500).optional(),
+});
+
+export const payoutRequestSchema = z.object({
+  amountIrr: z.number().int().positive(),
+  idempotencyKey: z.string().trim().min(8).max(128),
+});
+
+export const adminPayoutActionSchema = z.object({
+  action: z.enum(['approve_and_settle', 'reject']),
+  bankReference: z.string().trim().max(120).optional(),
+  adminNote: z.string().trim().max(500).optional(),
+});
+
+export const adminUpdateUserRoleSchema = z.object({
+  role: z.enum(ROLE_CODES),
+  isActive: z.boolean().optional(),
+});
+
+export type AttributeValidationError = { field: string; message: string };
+
+export function validateProductAttributesAgainstSchema(
+  attributes: Record<string, unknown>,
+  definitions: Array<{
+    key: string;
+    labelFa: string;
+    fieldType: string;
+    isRequired: boolean;
+    options: Array<{ label: string; value: string }> | null;
+  }>,
+): { valid: boolean; errors: AttributeValidationError[]; sanitized: Record<string, unknown> } {
+  const errors: AttributeValidationError[] = [];
+  const sanitized: Record<string, unknown> = {};
+  const defMap = new Map(definitions.map((d) => [d.key, d]));
+
+  for (const def of definitions) {
+    const val = attributes[def.key];
+    const isEmpty =
+      val === undefined ||
+      val === null ||
+      val === '' ||
+      (Array.isArray(val) && val.length === 0);
+
+    if (def.isRequired && isEmpty) {
+      errors.push({ field: `attributes.${def.key}`, message: `فیلد «${def.labelFa}» اجباری است.` });
+      continue;
+    }
+
+    if (isEmpty) {
+      continue;
+    }
+
+    if (def.fieldType === 'number') {
+      const num = typeof val === 'number' ? val : Number(val);
+      if (Number.isNaN(num)) {
+        errors.push({ field: `attributes.${def.key}`, message: `فیلد «${def.labelFa}» باید عدد باشد.` });
+      } else {
+        sanitized[def.key] = num;
+      }
+    } else if (def.fieldType === 'boolean') {
+      if (typeof val !== 'boolean') {
+        errors.push({ field: `attributes.${def.key}`, message: `فیلد «${def.labelFa}» باید بولین باشد.` });
+      } else {
+        sanitized[def.key] = val;
+      }
+    } else if (def.fieldType === 'url') {
+      const parsed = z.string().url().safeParse(val);
+      if (!parsed.success || (!parsed.data.startsWith('https://') && !parsed.data.startsWith('http://'))) {
+        errors.push({ field: `attributes.${def.key}`, message: `فیلد «${def.labelFa}» باید آدرس وب معتبر باشد.` });
+      } else {
+        sanitized[def.key] = parsed.data;
+      }
+    } else if (def.fieldType === 'select') {
+      const allowed = new Set((def.options || []).map((o) => o.value));
+      if (typeof val !== 'string' || (allowed.size > 0 && !allowed.has(val))) {
+        errors.push({ field: `attributes.${def.key}`, message: `مقدار فیلد «${def.labelFa}» مجاز نیست.` });
+      } else {
+        sanitized[def.key] = val;
+      }
+    } else if (def.fieldType === 'multiselect') {
+      const allowed = new Set((def.options || []).map((o) => o.value));
+      if (!Array.isArray(val) || val.some((item) => typeof item !== 'string' || (allowed.size > 0 && !allowed.has(item)))) {
+        errors.push({ field: `attributes.${def.key}`, message: `مقادیر فیلد «${def.labelFa}» مجاز نیست.` });
+      } else {
+        sanitized[def.key] = val;
+      }
+    } else {
+      if (typeof val !== 'string' || val.trim().length > 500) {
+        errors.push({ field: `attributes.${def.key}`, message: `فیلد «${def.labelFa}» نامعتبر است.` });
+      } else {
+        sanitized[def.key] = val.trim();
+      }
+    }
+  }
+
+  for (const [key, val] of Object.entries(attributes)) {
+    if (!defMap.has(key) && val !== undefined && val !== null && val !== '') {
+      if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+        sanitized[key] = val;
+      }
+    }
+  }
+
+  return { valid: errors.length === 0, errors, sanitized };
+}

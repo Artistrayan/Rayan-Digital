@@ -1,0 +1,455 @@
+import React, { useEffect, useState } from 'react';
+import { Search, ShoppingBag, X } from 'lucide-react';
+import {
+  DELIVERY_TYPE_LABELS_FA,
+  PRODUCT_TYPE_LABELS_FA,
+  type CategoryAttributeDefinitionDto,
+  type DeliveryType,
+  type ProductType,
+} from '../../packages/contracts/index.ts';
+import { apiRequest, ApiClientError, formatToman, type AuthSessionState } from '../lib/api.ts';
+
+export interface CategoryDto {
+  id: number;
+  parentId: number | null;
+  nameFa: string;
+  slug: string;
+  description: string | null;
+  sortOrder: number;
+  isActive: boolean;
+  attributes: CategoryAttributeDefinitionDto[];
+}
+
+export interface ProductListItem {
+  id: number;
+  sellerId: number | null;
+  isPlatformOwned: boolean;
+  categoryId: number;
+  categoryNameFa: string;
+  categorySlug: string;
+  sellerShopName: string | null;
+  sellerShopSlug: string | null;
+  title: string;
+  slug: string;
+  summary: string;
+  description: string;
+  productType: ProductType;
+  deliveryType: DeliveryType;
+  priceIrr: number;
+  compareAtPriceIrr: number | null;
+  status: string;
+  attributes: Record<string, unknown>;
+  manualInstructions: string | null;
+  salesCount: number;
+}
+
+interface StorefrontViewProps {
+  session: AuthSessionState | null;
+  onRequireAuth: () => void;
+  onCartUpdated: () => Promise<void>;
+}
+
+export function StorefrontView({
+  session,
+  onRequireAuth,
+  onCartUpdated,
+}: StorefrontViewProps) {
+  const [categories, setCategories] = useState<CategoryDto[]>([]);
+  const [products, setProducts] = useState<ProductListItem[]>([]);
+  const [selectedCategory, setSelectedCategory] = useState<string>('');
+  const [selectedProductType, setSelectedProductType] = useState<string>('');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [dynamicFilters, setDynamicFilters] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [activeProduct, setActiveProduct] = useState<ProductListItem | null>(null);
+  const [addingId, setAddingId] = useState<number | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    apiRequest<{ categories: CategoryDto[] }>('/categories')
+      .then((res) => setCategories(res.categories))
+      .catch(() => setCategories([]));
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+
+    const params = new URLSearchParams();
+    if (selectedCategory) params.set('category', selectedCategory);
+    if (selectedProductType) params.set('productType', selectedProductType);
+    if (searchQuery.trim()) params.set('search', searchQuery.trim());
+    for (const [k, v] of Object.entries(dynamicFilters)) {
+      if (v) params.set(`attr_${k}`, v);
+    }
+
+    apiRequest<{ products: ProductListItem[] }>(`/products?${params.toString()}`)
+      .then((res) => {
+        if (active) setProducts(res.products);
+      })
+      .catch((err) => {
+        if (active) {
+          setError(err instanceof ApiClientError ? err.message : 'خطا در بارگذاری محصولات.');
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedCategory, selectedProductType, searchQuery, dynamicFilters]);
+
+  const activeCategoryObj = categories.find((c) => c.slug === selectedCategory) || null;
+
+  const handleAddToCart = async (productId: number) => {
+    if (!session) {
+      onRequireAuth();
+      return;
+    }
+    setAddingId(productId);
+    setFeedback(null);
+    try {
+      await apiRequest('/cart', {
+        method: 'POST',
+        body: JSON.stringify({ productId, quantity: 1 }),
+      });
+      await onCartUpdated();
+      setFeedback('محصول به سبد خرید اضافه شد.');
+    } catch (err) {
+      setFeedback(err instanceof ApiClientError ? err.message : 'خطا در افزودن به سبد خرید.');
+    } finally {
+      setAddingId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-12">
+      {/* Editorial Hero Split */}
+      <section className="grid grid-cols-1 items-stretch gap-8 border-b border-slate-200 pb-10 lg:grid-cols-12">
+        <div className="flex flex-col justify-between space-y-6 lg:col-span-6">
+          <div className="space-y-4">
+            <p className="text-xs font-medium text-slate-500">
+              Rayan Digital Market · بازار محصولات دیجیتال ایران
+            </p>
+            <h1 className="text-3xl font-bold leading-tight text-slate-900 lg:text-4xl" style={{ textWrap: 'balance' }}>
+              خرید و فروش مستقیم نرم‌افزار، لایسنس، قالب و خدمات دیجیتال
+            </h1>
+            <p className="max-w-xl text-base leading-relaxed text-slate-600">
+              زیرساخت یکپارچه تحویل خودکار فایل و کلید فعال‌سازی رمزنگاری‌شده، تحویل دستی با تأیید خریدار و تسویه شفاف چندفروشندگی.
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="جستجوی نرم‌افزار، لایسنس، قالب یا خدمت..."
+                className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-10 pl-4 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+              />
+            </div>
+            <select
+              value={selectedProductType}
+              onChange={(e) => setSelectedProductType(e.target.value)}
+              aria-label="نوع محصول"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 focus:border-slate-900 focus:outline-none"
+            >
+              <option value="">همه انواع محصول</option>
+              {Object.entries(PRODUCT_TYPE_LABELS_FA).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-100 lg:col-span-6">
+          <img
+            src="/src/assets/images/hero_digital_marketplace_1797601561548.jpg"
+            alt="محیط دیجیتال رایان مارکت"
+            referrerPolicy="no-referrer"
+            className="h-64 w-full object-cover lg:h-full"
+          />
+        </div>
+      </section>
+
+      {/* Dynamic Category Filter Tabs & Attribute Filters */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-4">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedCategory('');
+              setDynamicFilters({});
+            }}
+            className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              selectedCategory === ''
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            همه دسته‌بندی‌ها
+          </button>
+          {categories.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => {
+                setSelectedCategory(cat.slug);
+                setDynamicFilters({});
+              }}
+              className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                selectedCategory === cat.slug
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {cat.nameFa}
+            </button>
+          ))}
+        </div>
+
+        {activeCategoryObj && activeCategoryObj.attributes.some((a) => a.isFilterable) && (
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white p-3">
+            <span className="text-xs font-semibold text-slate-700">فیلترهای اختصاصی دسته:</span>
+            {activeCategoryObj.attributes
+              .filter((a) => a.isFilterable)
+              .map((attr) => (
+                <div key={attr.id} className="flex items-center gap-2">
+                  <label className="text-xs text-slate-600">{attr.labelFa}:</label>
+                  {attr.fieldType === 'select' && attr.options ? (
+                    <select
+                      value={dynamicFilters[attr.key] || ''}
+                      onChange={(e) =>
+                        setDynamicFilters((prev) => ({ ...prev, [attr.key]: e.target.value }))
+                      }
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-800"
+                    >
+                      <option value="">همه</option>
+                      {attr.options.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : attr.fieldType === 'boolean' ? (
+                    <select
+                      value={dynamicFilters[attr.key] || ''}
+                      onChange={(e) =>
+                        setDynamicFilters((prev) => ({ ...prev, [attr.key]: e.target.value }))
+                      }
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-800"
+                    >
+                      <option value="">همه</option>
+                      <option value="true">بله</option>
+                      <option value="false">خیر</option>
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={dynamicFilters[attr.key] || ''}
+                      onChange={(e) =>
+                        setDynamicFilters((prev) => ({ ...prev, [attr.key]: e.target.value }))
+                      }
+                      className="rounded-md border border-slate-300 px-2.5 py-1 text-xs text-slate-800"
+                    />
+                  )}
+                </div>
+              ))}
+          </div>
+        )}
+
+        {feedback && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
+            {feedback}
+          </div>
+        )}
+      </section>
+
+      {/* Catalog Grid */}
+      <section className="space-y-6">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xl font-bold text-slate-900">فهرست محصولات دیجیتال</h2>
+          <span className="font-mono-num text-xs text-slate-500">
+            {products.length.toLocaleString('fa-IR')} محصول
+          </span>
+        </div>
+
+        {error && (
+          <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {error}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {[1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="h-72 animate-pulse rounded-xl border border-slate-200 bg-slate-100"
+              />
+            ))}
+          </div>
+        ) : products.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-12 text-center">
+            <p className="text-sm text-slate-600">
+              محصولی مطابق فیلترهای انتخابی یافت نشد.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {products.map((product) => (
+              <article
+                key={product.id}
+                className="flex flex-col justify-between overflow-hidden rounded-xl border border-slate-200 bg-white transition-transform duration-150 hover:-translate-y-0.5"
+              >
+                <div>
+                  <div className="aspect-4/3 w-full overflow-hidden bg-slate-100">
+                    <img
+                      src="/src/assets/images/product_software_pack_1797601563144.jpg"
+                      alt={product.title}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <div className="space-y-2.5 p-5">
+                    <div className="flex items-center gap-2 text-xs text-slate-500">
+                      <span>{product.categoryNameFa}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{PRODUCT_TYPE_LABELS_FA[product.productType] || product.productType}</span>
+                    </div>
+                    <h3
+                      onClick={() => setActiveProduct(product)}
+                      className="cursor-pointer text-base font-semibold leading-snug text-slate-900 hover:text-emerald-700"
+                    >
+                      {product.title}
+                    </h3>
+                    <p className="line-clamp-2 text-xs leading-relaxed text-slate-600">
+                      {product.summary}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      عرضه‌کننده:{' '}
+                      {product.isPlatformOwned
+                        ? 'فروشگاه رسمی Rayan'
+                        : product.sellerShopName || 'فروشنده تأییدشده'}
+                      {' · '}
+                      {DELIVERY_TYPE_LABELS_FA[product.deliveryType] || product.deliveryType}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3.5">
+                  <div>
+                    <span className="font-mono-num text-sm font-bold text-slate-900">
+                      {formatToman(product.priceIrr)}
+                    </span>
+                    {product.compareAtPriceIrr && (
+                      <span className="font-mono-num mr-2 text-xs text-slate-400 line-through">
+                        {formatToman(product.compareAtPriceIrr)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveProduct(product)}
+                      className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      جزئیات
+                    </button>
+                    <button
+                      type="button"
+                      disabled={addingId === product.id}
+                      onClick={() => handleAddToCart(product.id)}
+                      className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                    >
+                      <ShoppingBag className="h-3.5 w-3.5" />
+                      <span>خرید</span>
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Product Detail Modal */}
+      {activeProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
+              <div className="space-y-1">
+                <p className="text-xs text-slate-500">
+                  {activeProduct.categoryNameFa} · {PRODUCT_TYPE_LABELS_FA[activeProduct.productType]}
+                </p>
+                <h3 className="text-xl font-bold text-slate-900">{activeProduct.title}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveProduct(null)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-5 space-y-5">
+              <p className="text-sm leading-relaxed text-slate-700">{activeProduct.description}</p>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2">
+                <h4 className="text-xs font-semibold text-slate-900">مشخصات فنی و تحویل</h4>
+                <div className="grid grid-cols-2 gap-2 text-xs text-slate-700">
+                  <div>
+                    <span className="text-slate-500">روش تحویل: </span>
+                    <span>{DELIVERY_TYPE_LABELS_FA[activeProduct.deliveryType]}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">عرضه‌کننده: </span>
+                    <span>
+                      {activeProduct.isPlatformOwned
+                        ? 'فروشگاه رسمی Rayan'
+                        : activeProduct.sellerShopName}
+                    </span>
+                  </div>
+                  {Object.entries(activeProduct.attributes || {}).map(([k, v]) => (
+                    <div key={k}>
+                      <span className="text-slate-500">{k}: </span>
+                      <span className="font-mono-num">{String(v)}</span>
+                    </div>
+                  ))}
+                </div>
+                {activeProduct.manualInstructions && (
+                  <p className="border-t border-slate-200 pt-2 text-xs text-slate-600">
+                    راهنمای تحویل دستی: {activeProduct.manualInstructions}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between border-t border-slate-100 pt-4">
+                <span className="font-mono-num text-lg font-bold text-slate-900">
+                  {formatToman(activeProduct.priceIrr)}
+                </span>
+                <button
+                  type="button"
+                  disabled={addingId === activeProduct.id}
+                  onClick={() => handleAddToCart(activeProduct.id)}
+                  className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  افزودن به سبد خرید
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

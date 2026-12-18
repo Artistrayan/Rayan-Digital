@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+@layer base {
+  html {
+    font-family: "Vazirmatn", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    background-color: #fafafa;
+    color: #0f172a;
+  }
+
+  .font-mono-num {
+    font-family: "JetBrains Mono", "Vazirmatn", monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}

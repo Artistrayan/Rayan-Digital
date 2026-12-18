@@ -1,0 +1,403 @@
+import crypto from 'node:crypto';
+import { desc, eq, sql } from 'drizzle-orm';
+import type { Request } from 'express';
+import { appConfig } from '../../../../../packages/config/index.ts';
+import {
+  db,
+  ledgerEntries,
+  payoutRequests,
+  sellers,
+} from '../../../../../packages/database/index.ts';
+import { recordAuditLog } from '../../core/audit.ts';
+import { AppError } from '../../core/errors.ts';
+
+export type LedgerTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export function calculateOrderItemFinancials(params: {
+  unitPriceIrr: number;
+  quantity: number;
+  commissionBps: number;
+  isPlatformOwned: boolean;
+}): {
+  lineTotalIrr: number;
+  commissionBps: number;
+  commissionAmountIrr: number;
+  sellerNetAmountIrr: number;
+} {
+  const lineTotalIrr = params.unitPriceIrr * params.quantity;
+  if (params.isPlatformOwned) {
+    return {
+      lineTotalIrr,
+      commissionBps: 0,
+      commissionAmountIrr: lineTotalIrr,
+      sellerNetAmountIrr: 0,
+    };
+  }
+  const bps = Math.max(0, Math.min(10000, params.commissionBps));
+  const commissionAmountIrr = Math.floor((lineTotalIrr * bps) / 10000);
+  const sellerNetAmountIrr = lineTotalIrr - commissionAmountIrr;
+  return {
+    lineTotalIrr,
+    commissionBps: bps,
+    commissionAmountIrr,
+    sellerNetAmountIrr,
+  };
+}
+
+async function getLatestBalanceInTx(
+  tx: LedgerTx,
+  accountScope: 'platform' | 'seller',
+  sellerId: number | null,
+): Promise<number> {
+  const condition =
+    accountScope === 'seller' && sellerId !== null
+      ? eq(ledgerEntries.sellerId, sellerId)
+      : eq(ledgerEntries.accountScope, 'platform');
+
+  const [row] = await tx
+    .select({
+      credits: sql<string>`COALESCE(SUM(CASE WHEN ${ledgerEntries.direction} = 'credit' THEN ${ledgerEntries.amountIrr} ELSE 0 END), 0)`,
+      debits: sql<string>`COALESCE(SUM(CASE WHEN ${ledgerEntries.direction} = 'debit' THEN ${ledgerEntries.amountIrr} ELSE 0 END), 0)`,
+    })
+    .from(ledgerEntries)
+    .where(condition);
+
+  return Number(row?.credits || 0) - Number(row?.debits || 0);
+}
+
+export async function appendImmutableLedgerEntry(
+  tx: LedgerTx,
+  input: {
+    sellerId: number | null;
+    accountScope: 'platform' | 'seller';
+    entryType: string;
+    direction: 'credit' | 'debit';
+    amountIrr: number;
+    orderId?: number | null;
+    orderItemId?: number | null;
+    payoutRequestId?: number | null;
+    idempotencyKey: string;
+    description: string;
+    metadata?: Record<string, unknown>;
+  },
+) {
+  const existing = await tx
+    .select()
+    .from(ledgerEntries)
+    .where(eq(ledgerEntries.idempotencyKey, input.idempotencyKey))
+    .limit(1);
+
+  if (existing.length > 0) {
+    return existing[0];
+  }
+
+  const currentBalance = await getLatestBalanceInTx(tx, input.accountScope, input.sellerId);
+  const nextBalance =
+    input.direction === 'credit'
+      ? currentBalance + input.amountIrr
+      : currentBalance - input.amountIrr;
+
+  const entryNumber = `LDG-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+
+  const [created] = await tx
+    .insert(ledgerEntries)
+    .values({
+      entryNumber,
+      sellerId: input.sellerId,
+      accountScope: input.accountScope,
+      entryType: input.entryType,
+      direction: input.direction,
+      amountIrr: input.amountIrr,
+      balanceAfterIrr: nextBalance,
+      orderId: input.orderId ?? null,
+      orderItemId: input.orderItemId ?? null,
+      payoutRequestId: input.payoutRequestId ?? null,
+      idempotencyKey: input.idempotencyKey,
+      description: input.description,
+      metadata: input.metadata ?? {},
+    })
+    .returning();
+
+  return created;
+}
+
+export async function recordOrderSettlementInLedger(
+  tx: LedgerTx,
+  params: {
+    orderId: number;
+    orderNumber: string;
+    items: Array<{
+      id: number;
+      sellerId: number | null;
+      isPlatformOwned: boolean;
+      lineTotalIrr: number;
+      commissionAmountIrr: number;
+      sellerNetAmountIrr: number;
+    }>;
+  },
+): Promise<void> {
+  for (const item of params.items) {
+    if (item.isPlatformOwned || !item.sellerId) {
+      await appendImmutableLedgerEntry(tx, {
+        sellerId: null,
+        accountScope: 'platform',
+        entryType: 'order_gross_credit',
+        direction: 'credit',
+        amountIrr: item.lineTotalIrr,
+        orderId: params.orderId,
+        orderItemId: item.id,
+        idempotencyKey: `order:${params.orderId}:item:${item.id}:platform_direct`,
+        description: `فروش مستقیم فروشگاه پلتفرم در سفارش ${params.orderNumber}`,
+      });
+    } else {
+      if (item.commissionAmountIrr > 0) {
+        await appendImmutableLedgerEntry(tx, {
+          sellerId: null,
+          accountScope: 'platform',
+          entryType: 'order_gross_credit',
+          direction: 'credit',
+          amountIrr: item.commissionAmountIrr,
+          orderId: params.orderId,
+          orderItemId: item.id,
+          idempotencyKey: `order:${params.orderId}:item:${item.id}:commission`,
+          description: `کمیسیون پلتفرم از سفارش ${params.orderNumber}`,
+        });
+      }
+      if (item.sellerNetAmountIrr > 0) {
+        await appendImmutableLedgerEntry(tx, {
+          sellerId: item.sellerId,
+          accountScope: 'seller',
+          entryType: 'seller_net_credit',
+          direction: 'credit',
+          amountIrr: item.sellerNetAmountIrr,
+          orderId: params.orderId,
+          orderItemId: item.id,
+          idempotencyKey: `order:${params.orderId}:item:${item.id}:seller_net`,
+          description: `سهم خالص فروشنده از سفارش ${params.orderNumber}`,
+        });
+      }
+    }
+  }
+}
+
+export async function recordRefundReversalInLedger(
+  tx: LedgerTx,
+  params: {
+    orderId: number;
+    orderNumber: string;
+    items: Array<{
+      id: number;
+      sellerId: number | null;
+      isPlatformOwned: boolean;
+      lineTotalIrr: number;
+      commissionAmountIrr: number;
+      sellerNetAmountIrr: number;
+    }>;
+  },
+): Promise<void> {
+  for (const item of params.items) {
+    if (item.isPlatformOwned || !item.sellerId) {
+      await appendImmutableLedgerEntry(tx, {
+        sellerId: null,
+        accountScope: 'platform',
+        entryType: 'refund_debit',
+        direction: 'debit',
+        amountIrr: item.lineTotalIrr,
+        orderId: params.orderId,
+        orderItemId: item.id,
+        idempotencyKey: `refund:${params.orderId}:item:${item.id}:platform_direct`,
+        description: `بازپرداخت سفارش مستقیم ${params.orderNumber}`,
+      });
+    } else {
+      if (item.commissionAmountIrr > 0) {
+        await appendImmutableLedgerEntry(tx, {
+          sellerId: null,
+          accountScope: 'platform',
+          entryType: 'refund_debit',
+          direction: 'debit',
+          amountIrr: item.commissionAmountIrr,
+          orderId: params.orderId,
+          orderItemId: item.id,
+          idempotencyKey: `refund:${params.orderId}:item:${item.id}:commission`,
+          description: `برگشت کمیسیون پلتفرم بابت بازپرداخت ${params.orderNumber}`,
+        });
+      }
+      if (item.sellerNetAmountIrr > 0) {
+        await appendImmutableLedgerEntry(tx, {
+          sellerId: item.sellerId,
+          accountScope: 'seller',
+          entryType: 'refund_debit',
+          direction: 'debit',
+          amountIrr: item.sellerNetAmountIrr,
+          orderId: params.orderId,
+          orderItemId: item.id,
+          idempotencyKey: `refund:${params.orderId}:item:${item.id}:seller_net`,
+          description: `کسر از موجودی فروشنده بابت بازپرداخت ${params.orderNumber}`,
+        });
+      }
+    }
+  }
+}
+
+export async function createSellerPayoutRequest(
+  userId: number,
+  input: { amountIrr: number; idempotencyKey: string },
+  req: Request,
+) {
+  const [seller] = await db.select().from(sellers).where(eq(sellers.userId, userId)).limit(1);
+  if (!seller || seller.status !== 'approved') {
+    throw new AppError(403, 'SELLER_NOT_APPROVED', 'فقط فروشندگان تأییدشده مجاز به ثبت درخواست تسویه هستند.');
+  }
+
+  if (input.amountIrr < appConfig.minPayoutAmountIrr) {
+    throw new AppError(
+      400,
+      'MIN_PAYOUT_NOT_MET',
+      `حداقل مبلغ درخواست تسویه ${appConfig.minPayoutAmountIrr.toLocaleString('fa-IR')} ریال است.`,
+    );
+  }
+
+  const existingIdem = await db
+    .select()
+    .from(payoutRequests)
+    .where(eq(payoutRequests.idempotencyKey, input.idempotencyKey))
+    .limit(1);
+
+  if (existingIdem.length > 0) {
+    return existingIdem[0];
+  }
+
+  const payout = await db.transaction(async (tx) => {
+    const balance = await getLatestBalanceInTx(tx, 'seller', seller.id);
+    if (balance < input.amountIrr) {
+      throw new AppError(400, 'INSUFFICIENT_BALANCE', 'موجودی قابل تسویه شما کافی نیست.');
+    }
+
+    const [created] = await tx
+      .insert(payoutRequests)
+      .values({
+        sellerId: seller.id,
+        requestedBy: userId,
+        amountIrr: input.amountIrr,
+        shebaSnapshot: seller.shebaNumber,
+        status: 'pending',
+        idempotencyKey: input.idempotencyKey,
+      })
+      .returning();
+
+    await appendImmutableLedgerEntry(tx, {
+      sellerId: seller.id,
+      accountScope: 'seller',
+      entryType: 'payout_hold_debit',
+      direction: 'debit',
+      amountIrr: input.amountIrr,
+      payoutRequestId: created.id,
+      idempotencyKey: `payout_hold:${created.id}`,
+      description: `مسدودسازی مبلغ برای درخواست تسویه #${created.id}`,
+    });
+
+    return created;
+  });
+
+  await recordAuditLog({
+    actorUserId: userId,
+    action: 'payout.requested',
+    targetType: 'payout_request',
+    targetId: payout.id,
+    metadata: { amountIrr: payout.amountIrr, sellerId: seller.id },
+    req,
+  });
+
+  return payout;
+}
+
+export async function adminReviewPayoutRequest(
+  payoutId: number,
+  reviewerId: number,
+  input: {
+    action: 'approve_and_settle' | 'reject';
+    bankReference?: string;
+    adminNote?: string;
+  },
+  req: Request,
+) {
+  const result = await db.transaction(async (tx) => {
+    const [payout] = await tx
+      .select()
+      .from(payoutRequests)
+      .where(eq(payoutRequests.id, payoutId))
+      .limit(1);
+
+    if (!payout) {
+      throw new AppError(404, 'PAYOUT_NOT_FOUND', 'درخواست تسویه یافت نشد.');
+    }
+    if (payout.status !== 'pending') {
+      throw new AppError(409, 'PAYOUT_ALREADY_PROCESSED', 'این درخواست تسویه قبلاً پردازش شده است.');
+    }
+
+    if (input.action === 'reject') {
+      const [updated] = await tx
+        .update(payoutRequests)
+        .set({
+          status: 'rejected',
+          adminNote: input.adminNote ?? null,
+          reviewedBy: reviewerId,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(payoutRequests.id, payoutId))
+        .returning();
+
+      await appendImmutableLedgerEntry(tx, {
+        sellerId: payout.sellerId,
+        accountScope: 'seller',
+        entryType: 'payout_released_credit',
+        direction: 'credit',
+        amountIrr: payout.amountIrr,
+        payoutRequestId: payout.id,
+        idempotencyKey: `payout_release:${payout.id}`,
+        description: `بازگشت مبلغ مسدودی بابت رد درخواست تسویه #${payout.id}`,
+      });
+
+      return updated;
+    }
+
+    if (!input.bankReference || input.bankReference.trim().length < 4) {
+      throw new AppError(400, 'BANK_REFERENCE_REQUIRED', 'شماره پیگیری بانکی برای تسویه الزامی است.');
+    }
+
+    const [updated] = await tx
+      .update(payoutRequests)
+      .set({
+        status: 'settled',
+        bankReference: input.bankReference.trim(),
+        adminNote: input.adminNote ?? null,
+        reviewedBy: reviewerId,
+        reviewedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(payoutRequests.id, payoutId))
+      .returning();
+
+    return updated;
+  });
+
+  await recordAuditLog({
+    actorUserId: reviewerId,
+    action: `payout.${input.action}`,
+    targetType: 'payout_request',
+    targetId: payoutId,
+    metadata: { bankReference: input.bankReference },
+    req,
+  });
+
+  return result;
+}
+
+export async function listAllLedgerEntries(limit = 100) {
+  return db
+    .select()
+    .from(ledgerEntries)
+    .orderBy(desc(ledgerEntries.createdAt))
+    .limit(Math.min(200, limit));
+}

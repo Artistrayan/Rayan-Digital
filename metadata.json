@@ -1,0 +1,6 @@
+{
+  "name": "Rayan Digital Market",
+  "description": "بازار اینترنتی جامع خرید و فروش محصولات دیجیتال، نرم‌افزار، لایسنس و خدمات دیجیتال",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

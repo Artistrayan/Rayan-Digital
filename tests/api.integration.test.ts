@@ -1,0 +1,121 @@
+import dotenv from 'dotenv';
+import { eq } from 'drizzle-orm';
+import request from 'supertest';
+import { afterAll, describe, expect, it } from 'vitest';
+import { createApiApp } from '../apps/api/src/app.ts';
+import { db, orders, pool, products, sellers, users } from '../packages/database/index.ts';
+
+dotenv.config();
+
+const app = createApiApp();
+const runId = Date.now();
+const testEmail = `vitest.user.${runId}@example.com`;
+const testShopSlug = `vitest-shop-${runId}`;
+
+let createdUserId: number | null = null;
+let sessionToken = '';
+
+describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
+  afterAll(async () => {
+    if (createdUserId) {
+      await db.delete(orders).where(eq(orders.buyerId, createdUserId));
+      await db.delete(sellers).where(eq(sellers.userId, createdUserId));
+      await db.delete(users).where(eq(users.id, createdUserId));
+    }
+    await pool.end();
+  });
+
+  it('reports live PostgreSQL health and OpenAPI spec', async () => {
+    const healthRes = await request(app).get('/api/v1/health');
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.body.success).toBe(true);
+    expect(healthRes.body.data.dependencies.postgresql.connected).toBe(true);
+
+    const openApiRes = await request(app).get('/api/v1/openapi.json');
+    expect(openApiRes.status).toBe(200);
+    expect(openApiRes.body.openapi).toBe('3.1.0');
+  });
+
+  it('registers, logs in, reads profile, and enforces RBAC on admin routes', async () => {
+    const regRes = await request(app).post('/api/v1/auth/register').send({
+      email: testEmail,
+      password: 'TestPassword#2026',
+      fullName: 'کاربر تست یکپارچه',
+      phone: '09123456789',
+    });
+
+    expect(regRes.status).toBe(201);
+    expect(regRes.body.success).toBe(true);
+    createdUserId = regRes.body.data.user.id;
+    sessionToken = regRes.body.data.sessionToken;
+
+    const meRes = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${sessionToken}`);
+    expect(meRes.status).toBe(200);
+    expect(meRes.body.data.user.email).toBe(testEmail);
+    expect(meRes.body.data.user.roleCode).toBe('customer');
+
+    // RBAC check: customer must receive 403 on admin endpoint
+    const adminRes = await request(app)
+      .get('/api/v1/admin/overview')
+      .set('Authorization', `Bearer ${sessionToken}`);
+    expect(adminRes.status).toBe(403);
+
+    // RBAC check: customer must receive 403 when creating category
+    const catRes = await request(app)
+      .post('/api/v1/categories')
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .send({ nameFa: 'غیرمجاز', slug: `unauth-${runId}` });
+    expect(catRes.status).toBe(403);
+  });
+
+  it('submits seller application and creates real order snapshot from seeded catalog', async () => {
+    const sellerRes = await request(app)
+      .post('/api/v1/sellers/apply')
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .send({
+        shopName: 'فروشگاه تست رایان',
+        shopSlug: testShopSlug,
+        description: 'فروشگاه تست یکپارچه برای محصولات دیجیتال و نرم‌افزار',
+        nationalId: '0012345678',
+        shebaNumber: 'IR820540102680020817909002',
+        supportPhone: '09123456789',
+      });
+
+    expect(sellerRes.status).toBe(201);
+    expect(sellerRes.body.data.seller.status).toBe('pending_review');
+
+    const [sampleProduct] = await db
+      .select()
+      .from(products)
+      .where(eq(products.status, 'approved'))
+      .limit(1);
+
+    expect(sampleProduct).toBeDefined();
+
+    const cartRes = await request(app)
+      .post('/api/v1/cart')
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .send({ productId: sampleProduct.id, quantity: 1 });
+    expect(cartRes.status).toBe(201);
+
+    const orderRes = await request(app)
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .send({ idempotencyKey: `test_ord_${runId}`, buyerNotes: 'Integration test order' });
+
+    expect(orderRes.status).toBe(201);
+    expect(orderRes.body.data.order.totalIrr).toBe(sampleProduct.priceIrr);
+
+    const orderId = orderRes.body.data.order.id;
+
+    // Verify unconfigured Iranian payment gateway honestly returns 503 instead of faking payment
+    const payRes = await request(app)
+      .post('/api/v1/payments/initiate')
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .send({ orderId, idempotencyKey: `test_pay_${runId}` });
+
+    expect([503, 502]).toContain(payRes.status);
+  });
+});
