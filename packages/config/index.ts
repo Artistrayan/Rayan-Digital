@@ -45,3 +45,18 @@ export const appConfig = {
     callbackBaseUrl: process.env['PAYMENT_CALLBACK_BASE_URL'] || process.env['APP_URL'] || 'http://localhost:3000',
   },
 } as const;
+
+
+/** Fail fast before accepting traffic when production cryptographic secrets are missing. */
+export function assertRuntimeConfiguration(): void {
+  if (appConfig.nodeEnv !== 'production') return;
+
+  const sessionSecret = process.env['SESSION_SECRET'] || '';
+  const encryptionKey = process.env['ENCRYPTION_KEY'] || '';
+  if (sessionSecret.length < 32) {
+    throw new Error('SESSION_SECRET must contain at least 32 characters in production.');
+  }
+  if (encryptionKey.length < 32) {
+    throw new Error('ENCRYPTION_KEY must contain at least 32 characters in production.');
+  }
+}
