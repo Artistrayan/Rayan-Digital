@@ -69,6 +69,22 @@ jobs:
       - name: Production frontend build
         run: npm run build
 
+      - name: Validate Docker Compose configuration
+        env:
+          APP_URL: https://example.test
+          SQL_ADMIN_USER: db_admin
+          SQL_ADMIN_PASSWORD: admin_password_for_ci
+          SQL_USER: app_user
+          SQL_PASSWORD: app_password_for_ci
+          SQL_DB_NAME: rayan_digital_ci
+          SESSION_SECRET: ci-session-secret-at-least-32-characters-long
+          ENCRYPTION_KEY: ci-encryption-key-at-least-32-characters-long
+          REDIS_PASSWORD: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          S3_BUCKET: rayan-ci-assets
+          S3_ACCESS_KEY_ID: minio_ci_user
+          S3_SECRET_ACCESS_KEY: minio_ci_password_for_build
+        run: docker compose --env-file /dev/null --file infra/docker-compose.yml config --quiet
+
       - name: Build production Docker image
         run: docker build --file infra/Dockerfile --tag rayan-digital-market:ci .
 
