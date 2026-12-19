@@ -1,4 +1,4 @@
-import dotenv from 'dotenv';
+import 'dotenv/config';
 import { eq } from 'drizzle-orm';
 import {
   categories,
@@ -11,7 +11,6 @@ import {
 import { encryptSensitiveText, sha256Hex } from '../../apps/api/src/core/crypto.ts';
 import { ensureRbacSeeded } from '../../apps/api/src/modules/rbac/service.ts';
 
-dotenv.config();
 
 /**
  * TEST / SAMPLE SEED DATA SCRIPT

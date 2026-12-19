@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { Request } from 'express';
 import { appConfig } from '../../../../../packages/config/index.ts';
 import type { PermissionCode, RoleCode } from '../../../../../packages/contracts/index.ts';
@@ -8,6 +8,8 @@ import {
   passwordResetTokens,
   sessions,
   users,
+  roles,
+  userRoles,
 } from '../../../../../packages/database/index.ts';
 import { adminAuth } from '../../../../../src/lib/firebase-admin.ts';
 import { recordAuditLog } from '../../core/audit.ts';
@@ -32,6 +34,10 @@ export interface AuthenticatedContext {
   sessionId?: number;
   csrfToken?: string;
   authMethod: 'session' | 'firebase';
+}
+
+export function hasVerifiedFirebaseEmail(decoded: { email?: string; email_verified?: boolean }): decoded is { email: string; email_verified: true } {
+  return decoded.email_verified === true && typeof decoded.email === 'string' && decoded.email.trim().length > 0;
 }
 
 function sanitizeUser(u: typeof users.$inferSelect) {
@@ -203,17 +209,12 @@ export async function exchangeFirebaseToken(idToken: string, req: Request) {
     throw new AppError(401, 'INVALID_FIREBASE_TOKEN', 'توکن احراز هویت گوگل/فایربیس معتبر نیست.');
   }
 
-  const email = (decoded.email || `${decoded.uid}@firebase.local`).toLowerCase().trim();
+  if (!hasVerifiedFirebaseEmail(decoded)) {
+    throw new AppError(403, 'FIREBASE_EMAIL_NOT_VERIFIED', 'برای ورود با فایربیس، ابتدا ایمیل حساب خود را تأیید کنید.');
+  }
+
+  const email = decoded.email.toLowerCase().trim();
   const fullName = decoded.name?.trim() || email.split('@')[0] || 'کاربر رایان مارکت';
-
-  const existingSuperAdmin = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.roleCode, 'super_admin'))
-    .limit(1);
-
-  const shouldGrantInitialSuperAdmin =
-    existingSuperAdmin.length === 0 && email === appConfig.platformAdminEmail;
 
   const [existingByEmail] = await db
     .select()
@@ -241,7 +242,7 @@ export async function exchangeFirebaseToken(idToken: string, req: Request) {
         uid: decoded.uid,
         email,
         fullName,
-        roleCode: shouldGrantInitialSuperAdmin ? 'super_admin' : 'customer',
+        roleCode: 'customer',
         emailVerified: Boolean(decoded.email_verified),
         isActive: true,
         lastLoginAt: new Date(),
@@ -258,7 +259,7 @@ export async function exchangeFirebaseToken(idToken: string, req: Request) {
     userRow = inserted;
     await assignRoleToUser(
       userRow.id,
-      shouldGrantInitialSuperAdmin ? 'super_admin' : 'customer',
+      'customer',
       null,
     );
   }
@@ -325,7 +326,9 @@ export async function resolveSessionFromToken(rawToken: string): Promise<Authent
 export async function resolveFirebaseBearer(idToken: string): Promise<AuthenticatedContext | null> {
   try {
     const decoded = await adminAuth.verifyIdToken(idToken);
-    const email = (decoded.email || `${decoded.uid}@firebase.local`).toLowerCase().trim();
+    if (!hasVerifiedFirebaseEmail(decoded)) return null;
+
+    const email = decoded.email.toLowerCase().trim();
     const fullName = decoded.name?.trim() || email.split('@')[0] || 'کاربر';
 
     const [userRow] = await db
@@ -488,28 +491,66 @@ export async function confirmPasswordReset(token: string, newPassword: string, r
 
 export async function bootstrapSuperAdmin(userId: number, passcode: string | undefined, req: Request) {
   await ensureRbacSeeded();
-  const existingAdmins = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.roleCode, 'super_admin'))
-    .limit(1);
-
-  if (existingAdmins.length > 0) {
-    throw new AppError(409, 'ADMIN_ALREADY_CLAIMED', 'مدیر ارشد کل قبلاً ثبت شده است.');
-  }
 
   const configuredPasscode = process.env['ADMIN_BOOTSTRAP_PASSCODE']?.trim();
-  if (configuredPasscode) {
-    if (!passcode || passcode.length !== configuredPasscode.length) {
-      throw new AppError(403, 'INVALID_BOOTSTRAP_PASSCODE', 'کد راه‌اندازی مدیر ارشد معتبر نیست.');
-    }
-    const ok = crypto.timingSafeEqual(Buffer.from(passcode), Buffer.from(configuredPasscode));
-    if (!ok) {
-      throw new AppError(403, 'INVALID_BOOTSTRAP_PASSCODE', 'کد راه‌اندازی مدیر ارشد معتبر نیست.');
-    }
+  if (!configuredPasscode || configuredPasscode.length < 16 || !appConfig.platformAdminEmail) {
+    throw new AppError(503, 'ADMIN_BOOTSTRAP_NOT_CONFIGURED', 'راه‌اندازی امن مدیر ارشد پیکربندی نشده است.');
   }
 
-  await assignRoleToUser(userId, 'super_admin', userId);
+  if (!passcode || passcode.length !== configuredPasscode.length) {
+    throw new AppError(403, 'INVALID_BOOTSTRAP_PASSCODE', 'کد راه‌اندازی مدیر ارشد معتبر نیست.');
+  }
+  const passcodeMatches = crypto.timingSafeEqual(Buffer.from(passcode), Buffer.from(configuredPasscode));
+  if (!passcodeMatches) {
+    throw new AppError(403, 'INVALID_BOOTSTRAP_PASSCODE', 'کد راه‌اندازی مدیر ارشد معتبر نیست.');
+  }
+
+  await db.transaction(async (tx) => {
+    // Serialize the one-time claim across application instances.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(73190421, 1)`);
+
+    const [existingAdmin] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.roleCode, 'super_admin'))
+      .limit(1);
+    if (existingAdmin) {
+      throw new AppError(409, 'ADMIN_ALREADY_CLAIMED', 'مدیر ارشد کل قبلاً ثبت شده است.');
+    }
+
+    const [bootstrapUser] = await tx
+      .select({ id: users.id, email: users.email, emailVerified: users.emailVerified })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    if (
+      !bootstrapUser ||
+      !bootstrapUser.emailVerified ||
+      bootstrapUser.email.toLowerCase() !== appConfig.platformAdminEmail
+    ) {
+      throw new AppError(403, 'BOOTSTRAP_EMAIL_NOT_ALLOWED', 'این حساب ایمیل تأییدشده مجاز برای راه‌اندازی مدیر ارشد نیست.');
+    }
+
+    const [superAdminRole] = await tx
+      .select({ id: roles.id })
+      .from(roles)
+      .where(eq(roles.code, 'super_admin'))
+      .limit(1);
+    if (!superAdminRole) {
+      throw new Error('The super_admin RBAC role has not been seeded.');
+    }
+
+    await tx
+      .update(users)
+      .set({ roleCode: 'super_admin', updatedAt: new Date() })
+      .where(eq(users.id, userId));
+
+    await tx
+      .insert(userRoles)
+      .values({ userId, roleId: superAdminRole.id, assignedBy: userId })
+      .onConflictDoNothing();
+  });
 
   await recordAuditLog({
     actorUserId: userId,
@@ -532,6 +573,10 @@ export async function getSuperAdminClaimStatus() {
 
   return {
     claimed: existingAdmins.length > 0,
-    requiresPasscode: Boolean(process.env['ADMIN_BOOTSTRAP_PASSCODE']?.trim()),
+    configured: Boolean(
+      appConfig.platformAdminEmail &&
+      process.env['ADMIN_BOOTSTRAP_PASSCODE']?.trim() &&
+      (process.env['ADMIN_BOOTSTRAP_PASSCODE']?.trim().length || 0) >= 16,
+    ),
   };
 }

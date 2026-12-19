@@ -1,14 +1,14 @@
+import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
-import dotenv from 'dotenv';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { appConfig } from './packages/config/index.ts';
+import { appConfig, assertRuntimeConfiguration } from './packages/config/index.ts';
 import { createApiApp } from './apps/api/src/app.ts';
 
-dotenv.config();
 
 async function bootstrapServer() {
+  assertRuntimeConfiguration();
   const app = createApiApp();
 
   if (appConfig.nodeEnv !== 'production') {

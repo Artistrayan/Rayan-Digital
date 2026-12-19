@@ -1,14 +1,50 @@
 name: Rayan Digital Market CI
 
+permissions:
+  contents: read
+
+concurrency:
+  group: rayan-digital-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, 'security/**']
   pull_request:
     branches: [main, master]
+  workflow_dispatch:
 
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rayan_digital_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rayan_digital_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      SQL_HOST: 127.0.0.1
+      SQL_PORT: 5432
+      SQL_USER: postgres
+      SQL_PASSWORD: postgres
+      SQL_DB_NAME: rayan_digital_test
+      SQL_ADMIN_USER: postgres
+      SQL_ADMIN_PASSWORD: postgres
+      SQL_SSL: "false"
+      SESSION_SECRET: test-session-secret-at-least-32-characters-long
+      ENCRYPTION_KEY: test-encryption-key-at-least-32-characters-long
+      APP_URL: http://localhost:3000
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -17,16 +53,40 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install --no-audit --no-fund
+
+      - name: Apply database schema
+        run: npm run db:push
+
+      - name: Seed integration-test catalog
+        run: npm run db:seed
 
       - name: TypeScript strict typecheck
         run: npm run lint
 
-      - name: Build frontend bundle
+      - name: Production frontend build
         run: npm run build
 
-      - name: Run unit & contract tests
-        run: npx vitest run tests/core.unit.test.ts
+      - name: Validate Docker Compose configuration
+        env:
+          APP_URL: https://example.test
+          SQL_ADMIN_USER: db_admin
+          SQL_ADMIN_PASSWORD: admin_password_for_ci
+          SQL_USER: app_user
+          SQL_PASSWORD: app_password_for_ci
+          SQL_DB_NAME: rayan_digital_ci
+          SESSION_SECRET: ci-session-secret-at-least-32-characters-long
+          ENCRYPTION_KEY: ci-encryption-key-at-least-32-characters-long
+          REDIS_PASSWORD: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          S3_BUCKET: rayan-ci-assets
+          S3_ACCESS_KEY_ID: minio_ci_user
+          S3_SECRET_ACCESS_KEY: minio_ci_password_for_build
+        run: docker compose --env-file /dev/null --file infra/docker-compose.yml config --quiet
+
+      - name: Build production Docker image
+        run: docker build --file infra/Dockerfile --tag rayan-digital-market:ci .
+
+      - name: Run unit and PostgreSQL integration tests
+        run: npm test

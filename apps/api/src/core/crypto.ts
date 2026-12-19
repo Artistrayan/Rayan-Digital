@@ -42,7 +42,11 @@ export function sha256Hex(value: string | Buffer): string {
 }
 
 function getEncryptionKey(): Buffer {
-  const secret = process.env['ENCRYPTION_KEY'] || getSigningSecret();
+  const configuredKey = process.env['ENCRYPTION_KEY'];
+  if (!configuredKey && process.env['NODE_ENV'] === 'production') {
+    throw new Error('ENCRYPTION_KEY must be configured in production; do not derive encryption keys from session secrets.');
+  }
+  const secret = configuredKey || getSigningSecret();
   return crypto.createHash('sha256').update(secret).digest();
 }
 

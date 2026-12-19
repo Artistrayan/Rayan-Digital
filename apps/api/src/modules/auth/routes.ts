@@ -205,7 +205,7 @@ authRouter.get('/bootstrap-admin/status', async (_req, res, next) => {
   }
 });
 
-authRouter.post('/bootstrap-admin', requireAuth, async (req: ApiRequest, res, next) => {
+authRouter.post('/bootstrap-admin', authRateLimit, requireAuth, async (req: ApiRequest, res, next) => {
   try {
     const parsed = bootstrapAdminSchema.parse(req.body ?? {});
     const data = await bootstrapSuperAdmin(req.auth!.user.id, parsed.passcode, req);

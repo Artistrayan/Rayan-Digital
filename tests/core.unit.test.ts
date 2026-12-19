@@ -1,4 +1,6 @@
+import 'dotenv/config';
 import { describe, expect, it } from 'vitest';
+import { hasVerifiedFirebaseEmail } from '../apps/api/src/modules/auth/service.ts';
 import {
   decryptSensitiveText,
   encryptSensitiveText,
@@ -10,6 +12,14 @@ import { validateUploadBuffer } from '../apps/api/src/modules/storage/service.ts
 import { validateProductAttributesAgainstSchema } from '../packages/validation/index.ts';
 
 describe('Security & Cryptography Unit Tests', () => {
+  it('requires a verified, non-empty Firebase email before account linking', () => {
+    expect(hasVerifiedFirebaseEmail({ email: 'owner@example.com', email_verified: true })).toBe(true);
+    expect(hasVerifiedFirebaseEmail({ email: 'owner@example.com', email_verified: false })).toBe(false);
+    expect(hasVerifiedFirebaseEmail({ email: 'owner@example.com' })).toBe(false);
+    expect(hasVerifiedFirebaseEmail({ email: '', email_verified: true })).toBe(false);
+    expect(hasVerifiedFirebaseEmail({ email_verified: true })).toBe(false);
+  });
+
   it('hashes and verifies passwords with scrypt and rejects wrong password', async () => {
     const hash = await hashPassword('RayanStrongPass#2026');
     expect(hash.startsWith('scrypt:')).toBe(true);
