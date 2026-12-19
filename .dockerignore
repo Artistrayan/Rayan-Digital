@@ -1,0 +1,34 @@
+# Dependencies and generated output
+node_modules
+**/node_modules
+.dist
+dist
+coverage
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Git metadata and local editor state
+.git
+.gitignore
+.vscode
+.idea
+.DS_Store
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+
+# Local private uploads and persistent service data
+.private_storage
+**/.private_storage
+postgres_data
+redis_data
+minio_data
+
+# Local caches
+.cache
+.tmp
+tmp
