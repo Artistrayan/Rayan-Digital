@@ -1,0 +1,54 @@
+name: Bootstrap reproducible npm lockfile
+
+on:
+  push:
+    branches: [chore/reproducible-npm-install]
+
+permissions:
+  contents: write
+
+jobs:
+  lockfile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Generate npm lockfile from package manifest
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Verify clean reproducible installation
+        run: npm ci --no-audit --no-fund
+
+      - name: TypeScript strict typecheck
+        run: npm run lint
+
+      - name: Production frontend build
+        run: npm run build
+
+      - name: Unit and integration tests
+        run: npm test
+
+      - name: Build production Docker image
+        run: docker build --file infra/Dockerfile --tag rayan-digital-market:lockfile .
+
+      - name: Commit generated lockfile
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json
+          if git diff --cached --quiet; then
+            echo "package-lock.json is already current"
+          else
+            git commit -m "build: add reproducible npm lockfile"
+            git push
+          fi
