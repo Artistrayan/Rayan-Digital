@@ -1,10 +1,8 @@
 FROM node:22-alpine AS builder
 WORKDIR /app
 
-# The repository currently maintains bun.lock, not package-lock.json.
-# npm ci requires package-lock.json and fails without it.
-COPY package.json ./
-RUN npm install --no-audit --no-fund
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 
 COPY . .
 RUN npm run build
