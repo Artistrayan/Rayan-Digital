@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { Request } from 'express';
 import { appConfig } from '../../../../../packages/config/index.ts';
 import {
@@ -548,6 +548,19 @@ export async function adminApproveRefund(
     }
 
     const items = await tx.select().from(orderItems).where(eq(orderItems.orderId, order.id));
+
+    // Use the same seller-row lock as payout creation. This serializes refund
+    // debits against payout balance checks, including refunds after a payout
+    // has already been settled. Lock in deterministic order to avoid deadlocks.
+    const sellerIds = [...new Set(items.map((item) => item.sellerId).filter((id): id is number => id !== null))].sort((a, b) => a - b);
+    if (sellerIds.length > 0) {
+      await tx
+        .select({ id: sellers.id })
+        .from(sellers)
+        .where(inArray(sellers.id, sellerIds))
+        .orderBy(asc(sellers.id))
+        .for('update');
+    }
 
     await recordRefundReversalInLedger(tx, {
       orderId: order.id,
