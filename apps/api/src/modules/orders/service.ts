@@ -475,6 +475,23 @@ export async function finalizeVerifiedOrderPayment(
       )
       .limit(1);
 
+    // Recover legacy records from the previous two-commit callback flow:
+    // the order may already be settled while its only payment row is still
+    // initiated because the process stopped between those commits.
+    if (order.paymentStatus === 'verified' && verifiedPayments.length === 0) {
+      await tx
+        .update(paymentTransactions)
+        .set({
+          status: 'verified',
+          referenceId: verification.referenceId ?? null,
+          rawGatewayResponse: verification.rawResponse,
+          verifiedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(paymentTransactions.id, payment.id));
+      return 'verified';
+    }
+
     // A different authority has already settled this order, or the order was
     // cancelled/refunded before this late success arrived. Never fulfil twice.
     if (
