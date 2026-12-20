@@ -12,6 +12,7 @@ const testEmail = `vitest.user.${runId}@example.com`;
 const testShopSlug = `vitest-shop-${runId}`;
 
 let createdUserId: number | null = null;
+let secondaryUserId: number | null = null;
 let sessionToken = '';
 
 describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
@@ -20,6 +21,10 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
       await db.delete(orders).where(eq(orders.buyerId, createdUserId));
       await db.delete(sellers).where(eq(sellers.userId, createdUserId));
       await db.delete(users).where(eq(users.id, createdUserId));
+    }
+    if (secondaryUserId) {
+      await db.delete(orders).where(eq(orders.buyerId, secondaryUserId));
+      await db.delete(users).where(eq(users.id, secondaryUserId));
     }
     await pool.end();
   });
@@ -108,6 +113,22 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
     expect(orderRes.body.data.order.totalIrr).toBe(sampleProduct.priceIrr);
 
     const orderId = orderRes.body.data.order.id;
+
+    // An idempotency key must never disclose another buyer's order snapshot.
+    const secondRegRes = await request(app).post('/api/v1/auth/register').send({
+      email: `vitest.second.${runId}@example.com`,
+      password: 'TestPassword#2026',
+      fullName: 'کاربر دوم تست',
+    });
+    expect(secondRegRes.status).toBe(201);
+    secondaryUserId = secondRegRes.body.data.user.id;
+
+    const crossAccountReplay = await request(app)
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${secondRegRes.body.data.sessionToken}`)
+      .send({ idempotencyKey: `test_ord_${runId}` });
+    expect(crossAccountReplay.status).toBe(409);
+    expect(crossAccountReplay.body.error.code).toBe('IDEMPOTENCY_KEY_CONFLICT');
 
     // Verify unconfigured Iranian payment gateway honestly returns 503 instead of faking payment
     const payRes = await request(app)

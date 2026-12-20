@@ -462,15 +462,28 @@ export async function confirmPasswordReset(token: string, newPassword: string, r
   const newHash = await hashPassword(newPassword);
 
   await db.transaction(async (tx) => {
+    // Consume the token with a conditional write first. Concurrent reset
+    // requests serialize on this row; only one can observe an unused token.
+    const [consumed] = await tx
+      .update(passwordResetTokens)
+      .set({ usedAt: now })
+      .where(
+        and(
+          eq(passwordResetTokens.id, record.id),
+          isNull(passwordResetTokens.usedAt),
+          gt(passwordResetTokens.expiresAt, now),
+        ),
+      )
+      .returning({ id: passwordResetTokens.id });
+
+    if (!consumed) {
+      throw new AppError(400, 'INVALID_RESET_TOKEN', 'توکن بازیابی نامعتبر یا قبلاً استفاده شده است.');
+    }
+
     await tx
       .update(users)
       .set({ passwordHash: newHash, updatedAt: new Date() })
       .where(eq(users.id, record.userId));
-
-    await tx
-      .update(passwordResetTokens)
-      .set({ usedAt: now })
-      .where(eq(passwordResetTokens.id, record.id));
 
     await tx
       .update(sessions)
