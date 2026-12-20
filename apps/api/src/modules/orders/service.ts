@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { Request } from 'express';
 import { appConfig } from '../../../../../packages/config/index.ts';
 import {
@@ -56,7 +56,7 @@ export async function createOrderFromCart(
     return { order: existing[0], items };
   }
 
-  const cart = await db
+  let cart = await db
     .select({
       cartItem: cartItems,
       product: products,
@@ -86,27 +86,73 @@ export async function createOrderFromCart(
         `فروشنده محصول «${row.product.title}» فعال نیست.`,
       );
     }
-    if (row.product.deliveryType === 'auto_license_key') {
-      const [avail] = await db
-        .select({ count: sql<string>`count(*)` })
-        .from(licenseKeys)
-        .where(
-          and(
-            eq(licenseKeys.productId, row.product.id),
-            eq(licenseKeys.status, 'available'),
-          ),
-        );
-      if (Number(avail?.count || 0) < row.cartItem.quantity) {
-        throw new AppError(
-          409,
-          'OUT_OF_LICENSE_STOCK',
-          `موجودی کلید فعال‌سازی برای «${row.product.title}» کافی نیست.`,
-        );
-      }
-    }
   }
 
   const createdResult = await db.transaction(async (tx) => {
+    // Serialize concurrent retries that reuse one order idempotency key.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${input.idempotencyKey}, 0))`,
+    );
+
+    const [existingOrder] = await tx
+      .select()
+      .from(orders)
+      .where(eq(orders.idempotencyKey, input.idempotencyKey))
+      .limit(1);
+
+    if (existingOrder) {
+      if (existingOrder.buyerId !== buyerId) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_KEY_CONFLICT',
+          'این کلید ثبت سفارش قبلاً توسط حساب دیگری استفاده شده است.',
+        );
+      }
+      const existingItems = await tx
+        .select()
+        .from(orderItems)
+        .where(eq(orderItems.orderId, existingOrder.id));
+      return { order: existingOrder, items: existingItems, created: false };
+    }
+
+    // Serialize order creation per buyer so two distinct idempotency keys
+    // cannot consume the same cart snapshot concurrently.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`order-cart:${buyerId}`}, 0))`,
+    );
+
+    cart = await tx
+      .select({
+        cartItem: cartItems,
+        product: products,
+        seller: sellers,
+      })
+      .from(cartItems)
+      .innerJoin(products, eq(cartItems.productId, products.id))
+      .leftJoin(sellers, eq(products.sellerId, sellers.id))
+      .where(eq(cartItems.userId, buyerId));
+
+    if (cart.length === 0) {
+      throw new AppError(400, 'EMPTY_CART', 'سبد خرید شما خالی است.');
+    }
+
+    for (const row of cart) {
+      if (row.product.status !== 'approved') {
+        throw new AppError(
+          400,
+          'PRODUCT_UNAVAILABLE',
+          `محصول «${row.product.title}» در حال حاضر قابل خرید نیست.`,
+        );
+      }
+      if (!row.product.isPlatformOwned && (!row.seller || row.seller.status !== 'approved')) {
+        throw new AppError(
+          400,
+          'SELLER_UNAVAILABLE',
+          `فروشنده محصول «${row.product.title}» فعال نیست.`,
+        );
+      }
+    }
+
     const lineCalculations = cart.map((row) => {
       const commissionBps = row.seller?.commissionBps ?? appConfig.defaultCommissionBps;
       const calc = calculateOrderItemFinancials({
@@ -159,6 +205,43 @@ export async function createOrderFromCart(
         })
         .returning();
       insertedItems.push(item);
+
+      // Reserve exact license rows in the same transaction as the order item.
+      // A concurrent order must wait for these row locks and cannot reserve the
+      // same keys. Reservations remain attached to the item until payment,
+      // cancellation, or a later reconciliation action.
+      if (row.product.deliveryType === 'auto_license_key') {
+        const reservedKeys = await tx
+          .select({ id: licenseKeys.id })
+          .from(licenseKeys)
+          .where(
+            and(
+              eq(licenseKeys.productId, row.product.id),
+              eq(licenseKeys.status, 'available'),
+            ),
+          )
+          .orderBy(asc(licenseKeys.id))
+          .limit(row.cartItem.quantity)
+          .for('update');
+
+        if (reservedKeys.length < row.cartItem.quantity) {
+          throw new AppError(
+            409,
+            'OUT_OF_LICENSE_STOCK',
+            `موجودی کلید فعال‌سازی برای «${row.product.title}» کافی نیست.`,
+          );
+        }
+
+        await tx
+          .update(licenseKeys)
+          .set({
+            status: 'reserved',
+            orderItemId: item.id,
+            reservedAt: new Date(),
+            allocatedAt: null,
+          })
+          .where(inArray(licenseKeys.id, reservedKeys.map((key) => key.id)));
+      }
     }
 
     await tx.insert(orderStatusHistory).values({
@@ -171,8 +254,12 @@ export async function createOrderFromCart(
 
     await tx.delete(cartItems).where(eq(cartItems.userId, buyerId));
 
-    return { order, items: insertedItems };
+    return { order, items: insertedItems, created: true };
   });
+
+  if (!createdResult.created) {
+    return { order: createdResult.order, items: createdResult.items };
+  }
 
   await recordAuditLog({
     actorUserId: buyerId,
@@ -183,7 +270,7 @@ export async function createOrderFromCart(
     req,
   });
 
-  return createdResult;
+  return { order: createdResult.order, items: createdResult.items };
 }
 
 export async function executeAutomaticDeliveryInTx(
@@ -218,17 +305,36 @@ export async function executeAutomaticDeliveryInTx(
     }
 
     if (item.deliveryTypeSnapshot === 'auto_license_key') {
-      const availableKeys = await tx
+      // Prefer this order item's exact reservation. Only legacy orders
+      // created before reservations existed may fall back to free stock.
+      let availableKeys = await tx
         .select()
         .from(licenseKeys)
         .where(
           and(
             eq(licenseKeys.productId, item.productId),
-            eq(licenseKeys.status, 'available'),
+            eq(licenseKeys.status, 'reserved'),
+            eq(licenseKeys.orderItemId, item.id),
           ),
         )
+        .orderBy(asc(licenseKeys.id))
         .limit(item.quantity)
         .for('update');
+
+      if (availableKeys.length === 0) {
+        availableKeys = await tx
+          .select()
+          .from(licenseKeys)
+          .where(
+            and(
+              eq(licenseKeys.productId, item.productId),
+              eq(licenseKeys.status, 'available'),
+            ),
+          )
+          .orderBy(asc(licenseKeys.id))
+          .limit(item.quantity)
+          .for('update');
+      }
 
       if (availableKeys.length < item.quantity) {
         throw new AppError(409, 'OUT_OF_LICENSE_STOCK', 'موجودی کلید فعال‌سازی کافی نیست.');

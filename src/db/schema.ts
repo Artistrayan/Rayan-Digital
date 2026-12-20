@@ -285,6 +285,7 @@ export const licenseKeys = pgTable(
     keyFingerprint: text('key_fingerprint').notNull(),
     status: text('status').notNull().default('available'),
     orderItemId: integer('order_item_id'),
+    reservedAt: timestamp('reserved_at'),
     allocatedAt: timestamp('allocated_at'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
