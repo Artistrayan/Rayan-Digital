@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 import { appConfig } from '../../../../../packages/config/index.ts';
 import {
   db,
@@ -134,15 +134,28 @@ paymentsRouter.post('/callback', async (req, res, next) => {
     }
 
     if (parsed.status.toUpperCase() !== 'OK') {
-      await db
+      const [failedTx] = await db
         .update(paymentTransactions)
         .set({ status: 'failed', updatedAt: new Date() })
-        .where(eq(paymentTransactions.id, txRecord.id));
+        .where(
+          and(
+            eq(paymentTransactions.id, txRecord.id),
+            ne(paymentTransactions.status, 'verified'),
+          ),
+        )
+        .returning({ id: paymentTransactions.id });
 
-      await db
-        .update(orders)
-        .set({ paymentStatus: 'failed', updatedAt: new Date() })
-        .where(eq(orders.id, txRecord.orderId));
+      if (failedTx) {
+        await db
+          .update(orders)
+          .set({ paymentStatus: 'failed', updatedAt: new Date() })
+          .where(
+            and(
+              eq(orders.id, txRecord.orderId),
+              ne(orders.paymentStatus, 'verified'),
+            ),
+          );
+      }
 
       sendSuccess(res, { verified: false, orderId: txRecord.orderId });
       return;
@@ -162,7 +175,12 @@ paymentsRouter.post('/callback', async (req, res, next) => {
           rawGatewayResponse: verifyRes.rawResponse,
           updatedAt: new Date(),
         })
-        .where(eq(paymentTransactions.id, txRecord.id));
+        .where(
+          and(
+            eq(paymentTransactions.id, txRecord.id),
+            ne(paymentTransactions.status, 'verified'),
+          ),
+        );
 
       await db.insert(orderStatusHistory).values({
         orderId: txRecord.orderId,
@@ -175,6 +193,11 @@ paymentsRouter.post('/callback', async (req, res, next) => {
       throw new AppError(402, 'PAYMENT_VERIFICATION_FAILED', 'تأیید پرداخت توسط درگاه بانکی رد شد.');
     }
 
+    // Finalize first. The order-row lock makes this idempotent across concurrent
+    // callbacks; the transaction is marked verified only after ledger and delivery
+    // work has committed. A retry can safely finish the status update after a crash.
+    await finalizeVerifiedOrderPayment(txRecord.orderId, txRecord.userId);
+
     await db
       .update(paymentTransactions)
       .set({
@@ -185,8 +208,6 @@ paymentsRouter.post('/callback', async (req, res, next) => {
         updatedAt: new Date(),
       })
       .where(eq(paymentTransactions.id, txRecord.id));
-
-    await finalizeVerifiedOrderPayment(txRecord.orderId, txRecord.userId);
 
     await recordAuditLog({
       actorUserId: txRecord.userId,
