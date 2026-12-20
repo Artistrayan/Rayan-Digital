@@ -22,7 +22,7 @@ export const paymentsRouter = Router();
 paymentsRouter.get(
   '/duplicate-payments',
   requireAuth,
-  requirePermission('admin:ledger_read'),
+  requirePermission('admin:payments_reconcile'),
   async (req, res, next) => {
     try {
       const requestedLimit = Number(req.query.limit ?? 50);
@@ -53,7 +53,7 @@ paymentsRouter.get(
 paymentsRouter.get(
   '/reconciliation/initiated',
   requireAuth,
-  requirePermission('admin:ledger_read'),
+  requirePermission('admin:payments_reconcile'),
   async (req, res, next) => {
     try {
       const requestedMinutes = Number(req.query.staleMinutes ?? 15);
@@ -100,7 +100,7 @@ paymentsRouter.get(
 paymentsRouter.post(
   '/reconciliation/:id/verify',
   requireAuth,
-  requirePermission('admin:ledger_read'),
+  requirePermission('admin:payments_reconcile'),
   async (req: ApiRequest, res, next) => {
     try {
       const transactionId = Number(req.params.id);
