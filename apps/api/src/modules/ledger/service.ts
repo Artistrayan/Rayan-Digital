@@ -331,9 +331,8 @@ export async function createSellerPayoutRequest(
     return existingIdem[0];
   }
 
-  const payout = await db.transaction(async (tx) => {
-    // Serialize payout balance checks for this seller. Without a row lock,
-    // simultaneous requests can both observe the same available balance.
+  const payoutResult = await db.transaction(async (tx) => {
+    // Serialize payout balance checks and idempotency retries for this seller.
     const [lockedSeller] = await tx
       .select({ id: sellers.id })
       .from(sellers)
@@ -342,6 +341,27 @@ export async function createSellerPayoutRequest(
 
     if (!lockedSeller) {
       throw new AppError(404, 'SELLER_NOT_FOUND', 'فروشنده یافت نشد.');
+    }
+
+    // The preflight idempotency lookup above is only a fast path. Recheck
+    // after acquiring the seller lock so concurrent requests using the same
+    // key return the first committed payout instead of racing into a unique
+    // constraint error or creating a second hold.
+    const [existingInTx] = await tx
+      .select()
+      .from(payoutRequests)
+      .where(eq(payoutRequests.idempotencyKey, input.idempotencyKey))
+      .limit(1);
+
+    if (existingInTx) {
+      if (existingInTx.sellerId !== seller.id || existingInTx.requestedBy !== userId) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_KEY_CONFLICT',
+          'این کلید تسویه قبلاً توسط حساب یا فروشگاه دیگری استفاده شده است.',
+        );
+      }
+      return { payout: existingInTx, created: false };
     }
 
     // Use the same account lock as sales and refund ledger writes before
@@ -375,19 +395,21 @@ export async function createSellerPayoutRequest(
       description: `مسدودسازی مبلغ برای درخواست تسویه #${created.id}`,
     });
 
-    return created;
+    return { payout: created, created: true };
   });
 
-  await recordAuditLog({
-    actorUserId: userId,
-    action: 'payout.requested',
-    targetType: 'payout_request',
-    targetId: payout.id,
-    metadata: { amountIrr: payout.amountIrr, sellerId: seller.id },
-    req,
-  });
+  if (payoutResult.created) {
+    await recordAuditLog({
+      actorUserId: userId,
+      action: 'payout.requested',
+      targetType: 'payout_request',
+      targetId: payoutResult.payout.id,
+      metadata: { amountIrr: payoutResult.payout.amountIrr, sellerId: seller.id },
+      req,
+    });
+  }
 
-  return payout;
+  return payoutResult.payout;
 }
 
 export async function adminReviewPayoutRequest(
