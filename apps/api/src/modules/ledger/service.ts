@@ -13,6 +13,26 @@ import { AppError } from '../../core/errors.ts';
 
 export type LedgerTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
+type LedgerAccountLock = {
+  accountScope: 'platform' | 'seller';
+  sellerId: number | null;
+};
+
+async function lockLedgerAccountsInTx(
+  tx: LedgerTx,
+  accounts: LedgerAccountLock[],
+): Promise<void> {
+  const keys = [...new Set(accounts.map((account) =>
+    account.accountScope === 'platform' ? 'ledger:platform' : `ledger:seller:${account.sellerId}`,
+  ))].sort();
+
+  for (const key of keys) {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`,
+    );
+  }
+}
+
 export function calculateOrderItemFinancials(params: {
   unitPriceIrr: number;
   quantity: number;
@@ -80,7 +100,12 @@ export async function appendImmutableLedgerEntry(
     description: string;
     metadata?: Record<string, unknown>;
   },
-) {
+ ) {
+  await lockLedgerAccountsInTx(tx, [{
+    accountScope: input.accountScope,
+    sellerId: input.sellerId,
+  }]);
+
   const existing = await tx
     .select()
     .from(ledgerEntries)
@@ -154,6 +179,13 @@ export async function recordOrderSettlementInLedger(
     }>;
   },
 ): Promise<void> {
+  await lockLedgerAccountsInTx(tx, [
+    { accountScope: 'platform', sellerId: null },
+    ...params.items
+      .filter((item) => !item.isPlatformOwned && item.sellerId !== null)
+      .map((item) => ({ accountScope: 'seller' as const, sellerId: item.sellerId })),
+  ]);
+
   for (const item of params.items) {
     if (item.isPlatformOwned || !item.sellerId) {
       await appendImmutableLedgerEntry(tx, {
@@ -213,6 +245,13 @@ export async function recordRefundReversalInLedger(
     }>;
   },
 ): Promise<void> {
+  await lockLedgerAccountsInTx(tx, [
+    { accountScope: 'platform', sellerId: null },
+    ...params.items
+      .filter((item) => !item.isPlatformOwned && item.sellerId !== null)
+      .map((item) => ({ accountScope: 'seller' as const, sellerId: item.sellerId })),
+  ]);
+
   for (const item of params.items) {
     if (item.isPlatformOwned || !item.sellerId) {
       await appendImmutableLedgerEntry(tx, {
@@ -305,6 +344,9 @@ export async function createSellerPayoutRequest(
       throw new AppError(404, 'SELLER_NOT_FOUND', 'فروشنده یافت نشد.');
     }
 
+    // Use the same account lock as sales and refund ledger writes before
+    // calculating the spendable balance.
+    await lockLedgerAccountsInTx(tx, [{ accountScope: 'seller', sellerId: seller.id }]);
     const balance = await getLatestBalanceInTx(tx, 'seller', seller.id);
     if (balance < input.amountIrr) {
       throw new AppError(400, 'INSUFFICIENT_BALANCE', 'موجودی قابل تسویه شما کافی نیست.');
