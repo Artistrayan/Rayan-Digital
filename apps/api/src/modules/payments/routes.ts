@@ -4,7 +4,6 @@ import { appConfig } from '../../../../../packages/config/index.ts';
 import {
   db,
   orders,
-  orderStatusHistory,
   paymentTransactions,
 } from '../../../../../packages/database/index.ts';
 import {
