@@ -232,7 +232,7 @@ export async function createOrderFromCart(
     req,
   });
 
-  return createdResult;
+  return { order: createdResult.order, items: createdResult.items };
 }
 
 export async function executeAutomaticDeliveryInTx(
