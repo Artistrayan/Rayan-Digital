@@ -317,7 +317,14 @@ export async function finalizeVerifiedOrderPayment(
   buyerId: number,
 ): Promise<void> {
   await db.transaction(async (tx) => {
-    const [order] = await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    const [order] = await tx
+      .select()
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1)
+      .for('update');
+    // The order row is the serialization point for all callbacks for this order.
+    // Only the transaction that changes an unpaid order can create ledger entries and deliveries.
     if (!order || order.paymentStatus === 'verified') return;
 
     const items = await tx.select().from(orderItems).where(eq(orderItems.orderId, orderId));
