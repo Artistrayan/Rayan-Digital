@@ -3,8 +3,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createApiApp } from '../apps/api/src/app.ts';
-import { finalizeVerifiedOrderPayment } from '../apps/api/src/modules/orders/service.ts';
-import { db, licenseKeys, orders, paymentTransactions, pool, products, sellers, users } from '../packages/database/index.ts';
+import { db, licenseKeys, orders, pool, products, sellers, users } from '../packages/database/index.ts';
 
 
 const app = createApiApp();
