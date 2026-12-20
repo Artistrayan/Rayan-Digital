@@ -56,7 +56,7 @@ export async function createOrderFromCart(
     return { order: existing[0], items };
   }
 
-  const cart = await db
+  let cart = await db
     .select({
       cartItem: cartItems,
       product: products,
@@ -113,6 +113,44 @@ export async function createOrderFromCart(
         .from(orderItems)
         .where(eq(orderItems.orderId, existingOrder.id));
       return { order: existingOrder, items: existingItems, created: false };
+    }
+
+    // Serialize order creation per buyer so two distinct idempotency keys
+    // cannot consume the same cart snapshot concurrently.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`order-cart:${buyerId}`}, 0))`,
+    );
+
+    cart = await tx
+      .select({
+        cartItem: cartItems,
+        product: products,
+        seller: sellers,
+      })
+      .from(cartItems)
+      .innerJoin(products, eq(cartItems.productId, products.id))
+      .leftJoin(sellers, eq(products.sellerId, sellers.id))
+      .where(eq(cartItems.userId, buyerId));
+
+    if (cart.length === 0) {
+      throw new AppError(400, 'EMPTY_CART', 'سبد خرید شما خالی است.');
+    }
+
+    for (const row of cart) {
+      if (row.product.status !== 'approved') {
+        throw new AppError(
+          400,
+          'PRODUCT_UNAVAILABLE',
+          `محصول «${row.product.title}» در حال حاضر قابل خرید نیست.`,
+        );
+      }
+      if (!row.product.isPlatformOwned && (!row.seller || row.seller.status !== 'approved')) {
+        throw new AppError(
+          400,
+          'SELLER_UNAVAILABLE',
+          `فروشنده محصول «${row.product.title}» فعال نیست.`,
+        );
+      }
     }
 
     const lineCalculations = cart.map((row) => {
