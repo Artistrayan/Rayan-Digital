@@ -428,29 +428,37 @@ paymentsRouter.post('/callback', async (req, res, next) => {
     });
 
     if (!verifyRes.verified) {
+      // A negative or inconclusive verification response is not enough to
+      // prove non-payment. Keep the transaction reconcilable and never turn a
+      // missing/late gateway confirmation into a false failed payment.
       await db
         .update(paymentTransactions)
         .set({
-          status: 'failed',
           rawGatewayResponse: verifyRes.rawResponse,
           updatedAt: new Date(),
         })
         .where(
           and(
             eq(paymentTransactions.id, txRecord.id),
-            ne(paymentTransactions.status, 'verified'),
+            eq(paymentTransactions.status, 'initiated'),
           ),
         );
 
-      await db.insert(orderStatusHistory).values({
-        orderId: txRecord.orderId,
-        fromStatus: 'pending_payment',
-        toStatus: 'pending_payment',
-        changedBy: null,
-        note: 'تأیید تراکنش در درگاه پرداخت ناموفق بود.',
+      await recordAuditLog({
+        actorUserId: txRecord.userId,
+        action: 'payment.verification_pending',
+        targetType: 'payment_transaction',
+        targetId: txRecord.id,
+        metadata: { orderId: txRecord.orderId, provider: txRecord.provider },
+        req,
       });
 
-      throw new AppError(402, 'PAYMENT_VERIFICATION_FAILED', 'تأیید پرداخت توسط درگاه بانکی رد شد.');
+      sendSuccess(res, {
+        verified: false,
+        pendingVerification: true,
+        orderId: txRecord.orderId,
+      });
+      return;
     }
 
     // The finalizer commits payment status, order state, ledger entries, and
