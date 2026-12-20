@@ -475,10 +475,20 @@ export async function finalizeVerifiedOrderPayment(
       )
       .limit(1);
 
-    // Recover legacy records from the previous two-commit callback flow:
-    // the order may already be settled while its only payment row is still
-    // initiated because the process stopped between those commits.
-    if (order.paymentStatus === 'verified' && verifiedPayments.length === 0) {
+    const otherPaymentAttempts = await tx
+      .select({ id: paymentTransactions.id })
+      .from(paymentTransactions)
+      .where(
+        and(
+          eq(paymentTransactions.orderId, order.id),
+          ne(paymentTransactions.id, payment.id),
+        ),
+      )
+      .limit(1);
+
+    // Recover only an unambiguous legacy crash: this must be the sole payment
+    // attempt for the order. Otherwise treat the success as a possible duplicate.
+    if (order.paymentStatus === 'verified' && otherPaymentAttempts.length === 0) {
       await tx
         .update(paymentTransactions)
         .set({
