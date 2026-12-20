@@ -168,6 +168,20 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
     expect(crossAccountReplay.status).toBe(409);
     expect(crossAccountReplay.body.error.code).toBe('IDEMPOTENCY_KEY_CONFLICT');
 
+    // A second buyer cannot create another order from the single reserved key.
+    const competingCart = await request(app)
+      .post('/api/v1/cart')
+      .set('Authorization', `Bearer ${secondRegRes.body.data.sessionToken}`)
+      .send({ productId: sampleProduct.id, quantity: 1 });
+    expect(competingCart.status).toBe(201);
+
+    const competingOrder = await request(app)
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${secondRegRes.body.data.sessionToken}`)
+      .send({ idempotencyKey: `test_ord_competing_${runId}` });
+    expect(competingOrder.status).toBe(409);
+    expect(competingOrder.body.error.code).toBe('OUT_OF_LICENSE_STOCK');
+
     // Verify unconfigured Iranian payment gateway honestly returns 503 instead of faking payment
     const payRes = await request(app)
       .post('/api/v1/payments/initiate')
