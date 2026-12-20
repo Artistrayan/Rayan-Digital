@@ -332,6 +332,13 @@ export async function createSellerPayoutRequest(
   }
 
   const payoutResult = await db.transaction(async (tx) => {
+    // Serialize this idempotency key globally before taking the seller lock.
+    // The same key may be raced by two different sellers, so a seller-row lock
+    // alone would not protect the globally unique key.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`payout-idempotency:${input.idempotencyKey}`}, 0))`,
+    );
+
     // Serialize payout balance checks and idempotency retries for this seller.
     const [lockedSeller] = await tx
       .select({ id: sellers.id })
