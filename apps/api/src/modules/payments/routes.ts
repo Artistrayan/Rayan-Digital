@@ -22,7 +22,7 @@ export const paymentsRouter = Router();
 paymentsRouter.get(
   '/duplicate-payments',
   requireAuth,
-  requirePermission('admin:payments_reconcile'),
+  requirePermission('admin:ledger_read'),
   async (req, res, next) => {
     try {
       const requestedLimit = Number(req.query.limit ?? 50);
