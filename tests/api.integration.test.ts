@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createApiApp } from '../apps/api/src/app.ts';
-import { db, orders, pool, products, sellers, users } from '../packages/database/index.ts';
+import { db, licenseKeys, orders, pool, products, sellers, users } from '../packages/database/index.ts';
 
 
 const app = createApiApp();
@@ -14,9 +14,20 @@ const testShopSlug = `vitest-shop-${runId}`;
 let createdUserId: number | null = null;
 let secondaryUserId: number | null = null;
 let sessionToken = '';
+let testInventoryProductId: number | null = null;
+let originalInventoryDeliveryType: string | null = null;
+let testLicenseKeyId: number | null = null;
 
 describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
   afterAll(async () => {
+    if (testLicenseKeyId) {
+      await db.delete(licenseKeys).where(eq(licenseKeys.id, testLicenseKeyId));
+    }
+    if (testInventoryProductId && originalInventoryDeliveryType) {
+      await db.update(products)
+        .set({ deliveryType: originalInventoryDeliveryType })
+        .where(eq(products.id, testInventoryProductId));
+    }
     if (createdUserId) {
       await db.delete(orders).where(eq(orders.buyerId, createdUserId));
       await db.delete(sellers).where(eq(sellers.userId, createdUserId));
@@ -98,6 +109,21 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
 
     expect(sampleProduct).toBeDefined();
 
+    // Exercise real inventory reservation against PostgreSQL using an isolated
+    // license row attached to the seeded product, then restore the catalog row.
+    testInventoryProductId = sampleProduct.id;
+    originalInventoryDeliveryType = sampleProduct.deliveryType;
+    await db.update(products)
+      .set({ deliveryType: 'auto_license_key' })
+      .where(eq(products.id, sampleProduct.id));
+    const [testKey] = await db.insert(licenseKeys).values({
+      productId: sampleProduct.id,
+      keyCiphertext: 'integration-test-ciphertext',
+      keyFingerprint: `integration-test-${runId}`,
+      status: 'available',
+    }).returning({ id: licenseKeys.id });
+    testLicenseKeyId = testKey.id;
+
     const cartRes = await request(app)
       .post('/api/v1/cart')
       .set('Authorization', `Bearer ${sessionToken}`)
@@ -113,6 +139,11 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
     expect(orderRes.body.data.order.totalIrr).toBe(sampleProduct.priceIrr);
 
     const orderId = orderRes.body.data.order.id;
+
+    const [reservedKey] = await db.select().from(licenseKeys)
+      .where(eq(licenseKeys.id, testLicenseKeyId!)).limit(1);
+    expect(reservedKey.status).toBe('reserved');
+    expect(reservedKey.orderItemId).toBe(orderRes.body.data.items[0].id);
 
     // An idempotency key must never disclose another buyer's order snapshot.
     const secondRegRes = await request(app).post('/api/v1/auth/register').send({
@@ -163,6 +194,11 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
       .send();
     expect(cancelRes.status).toBe(200);
     expect(cancelRes.body.data.order.status).toBe('cancelled');
+
+    const [releasedKey] = await db.select().from(licenseKeys)
+      .where(eq(licenseKeys.id, testLicenseKeyId!)).limit(1);
+    expect(releasedKey.status).toBe('available');
+    expect(releasedKey.orderItemId).toBeNull();
 
     const payCancelledOrder = await request(app)
       .post('/api/v1/payments/initiate')
