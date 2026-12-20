@@ -53,7 +53,15 @@ paymentsRouter.post('/initiate', requireAuth, async (req: ApiRequest, res, next)
       .limit(1);
 
     if (existingTx.length > 0) {
-      sendSuccess(res, { transaction: existingTx[0] });
+      const existing = existingTx[0];
+      if (existing.userId !== req.auth!.user.id || existing.orderId !== order.id) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_KEY_CONFLICT',
+          'این کلید پرداخت قبلاً برای سفارش یا حساب دیگری استفاده شده است.',
+        );
+      }
+      sendSuccess(res, { transaction: existing });
       return;
     }
 
