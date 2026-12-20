@@ -7,6 +7,7 @@ import {
   disputes,
   orderItems,
   orders,
+  licenseKeys,
   orderStatusHistory,
   products,
   refundRequests,
@@ -195,6 +196,27 @@ ordersRouter.post('/:id/cancel', requireAuth, async (req: ApiRequest, res, next)
 
       if (!updated) {
         throw new AppError(409, 'ORDER_CANNOT_CANCEL', 'وضعیت سفارش تغییر کرده است؛ دوباره تلاش کنید.');
+      }
+
+      const cancelledItems = await tx
+        .select({ id: orderItems.id })
+        .from(orderItems)
+        .where(eq(orderItems.orderId, orderId));
+      const cancelledItemIds = cancelledItems.map((item) => item.id);
+      if (cancelledItemIds.length > 0) {
+        await tx
+          .update(licenseKeys)
+          .set({
+            status: 'available',
+            orderItemId: null,
+            reservedAt: null,
+          })
+          .where(
+            and(
+              inArray(licenseKeys.orderItemId, cancelledItemIds),
+              eq(licenseKeys.status, 'reserved'),
+            ),
+          );
       }
 
       await tx.insert(orderStatusHistory).values({
