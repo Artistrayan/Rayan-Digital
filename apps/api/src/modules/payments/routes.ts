@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { appConfig } from '../../../../../packages/config/index.ts';
 import {
   db,
@@ -13,11 +13,42 @@ import {
 } from '../../../../../packages/validation/index.ts';
 import { recordAuditLog } from '../../core/audit.ts';
 import { AppError, sendSuccess } from '../../core/errors.ts';
-import { requireAuth, type ApiRequest } from '../auth/middleware.ts';
+import { requireAuth, requirePermission, type ApiRequest } from '../auth/middleware.ts';
 import { finalizeVerifiedOrderPayment } from '../orders/service.ts';
 import { getPaymentProviderAdapter } from './adapter.ts';
 
 export const paymentsRouter = Router();
+
+paymentsRouter.get(
+  '/duplicate-payments',
+  requireAuth,
+  requirePermission('admin:ledger_read'),
+  async (req, res, next) => {
+    try {
+      const requestedLimit = Number(req.query.limit ?? 50);
+      const limit = Number.isFinite(requestedLimit)
+        ? Math.min(100, Math.max(1, Math.trunc(requestedLimit)))
+        : 50;
+
+      const transactions = await db
+        .select({
+          transaction: paymentTransactions,
+          orderNumber: orders.orderNumber,
+          orderStatus: orders.status,
+          orderPaymentStatus: orders.paymentStatus,
+        })
+        .from(paymentTransactions)
+        .innerJoin(orders, eq(paymentTransactions.orderId, orders.id))
+        .where(eq(paymentTransactions.status, 'duplicate_paid'))
+        .orderBy(desc(paymentTransactions.updatedAt))
+        .limit(limit);
+
+      sendSuccess(res, { transactions });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 paymentsRouter.get('/provider-status', (_req, res) => {
   const adapter = getPaymentProviderAdapter();
@@ -230,33 +261,46 @@ paymentsRouter.post('/callback', async (req, res, next) => {
       throw new AppError(402, 'PAYMENT_VERIFICATION_FAILED', 'تأیید پرداخت توسط درگاه بانکی رد شد.');
     }
 
-    // Finalize first. The order-row lock makes this idempotent across concurrent
-    // callbacks; the transaction is marked verified only after ledger and delivery
-    // work has committed. A retry can safely finish the status update after a crash.
-    await finalizeVerifiedOrderPayment(txRecord.orderId, txRecord.userId);
-
-    await db
-      .update(paymentTransactions)
-      .set({
-        status: 'verified',
+    // The finalizer commits payment status, order state, ledger entries, and
+    // delivery together. A retry after a process crash can safely re-verify.
+    const settlement = await finalizeVerifiedOrderPayment(
+      txRecord.orderId,
+      txRecord.userId,
+      txRecord.id,
+      {
         referenceId: verifyRes.referenceId || parsed.referenceId || null,
-        rawGatewayResponse: verifyRes.rawResponse,
-        verifiedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(paymentTransactions.id, txRecord.id));
+        rawResponse: verifyRes.rawResponse,
+      },
+    );
 
     await recordAuditLog({
       actorUserId: txRecord.userId,
-      action: 'payment.verified',
-      targetType: 'order',
-      targetId: txRecord.orderId,
-      metadata: { referenceId: verifyRes.referenceId, authority: txRecord.authority },
+      action: settlement === 'duplicate_paid' ? 'payment.duplicate_paid' : 'payment.verified',
+      targetType: 'payment_transaction',
+      targetId: txRecord.id,
+      metadata: {
+        orderId: txRecord.orderId,
+        referenceId: verifyRes.referenceId,
+        authority: txRecord.authority,
+        settlement,
+      },
       req,
     });
 
+    if (settlement === 'duplicate_paid') {
+      sendSuccess(res, {
+        verified: false,
+        duplicatePayment: true,
+        requiresManualReview: true,
+        orderId: txRecord.orderId,
+        referenceId: verifyRes.referenceId,
+      });
+      return;
+    }
+
     sendSuccess(res, {
       verified: true,
+      alreadyVerified: settlement === 'already_verified',
       orderId: txRecord.orderId,
       referenceId: verifyRes.referenceId,
     });
