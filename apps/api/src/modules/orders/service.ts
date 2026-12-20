@@ -86,24 +86,6 @@ export async function createOrderFromCart(
         `فروشنده محصول «${row.product.title}» فعال نیست.`,
       );
     }
-    if (row.product.deliveryType === 'auto_license_key') {
-      const [avail] = await db
-        .select({ count: sql<string>`count(*)` })
-        .from(licenseKeys)
-        .where(
-          and(
-            eq(licenseKeys.productId, row.product.id),
-            eq(licenseKeys.status, 'available'),
-          ),
-        );
-      if (Number(avail?.count || 0) < row.cartItem.quantity) {
-        throw new AppError(
-          409,
-          'OUT_OF_LICENSE_STOCK',
-          `موجودی کلید فعال‌سازی برای «${row.product.title}» کافی نیست.`,
-        );
-      }
-    }
   }
 
   const createdResult = await db.transaction(async (tx) => {
@@ -159,6 +141,43 @@ export async function createOrderFromCart(
         })
         .returning();
       insertedItems.push(item);
+
+      // Reserve exact license rows in the same transaction as the order item.
+      // A concurrent order must wait for these row locks and cannot reserve the
+      // same keys. Reservations remain attached to the item until payment,
+      // cancellation, or a later reconciliation action.
+      if (row.product.deliveryType === 'auto_license_key') {
+        const reservedKeys = await tx
+          .select({ id: licenseKeys.id })
+          .from(licenseKeys)
+          .where(
+            and(
+              eq(licenseKeys.productId, row.product.id),
+              eq(licenseKeys.status, 'available'),
+            ),
+          )
+          .orderBy(asc(licenseKeys.id))
+          .limit(row.cartItem.quantity)
+          .for('update');
+
+        if (reservedKeys.length < row.cartItem.quantity) {
+          throw new AppError(
+            409,
+            'OUT_OF_LICENSE_STOCK',
+            `موجودی کلید فعال‌سازی برای «${row.product.title}» کافی نیست.`,
+          );
+        }
+
+        await tx
+          .update(licenseKeys)
+          .set({
+            status: 'reserved',
+            orderItemId: item.id,
+            reservedAt: new Date(),
+            allocatedAt: null,
+          })
+          .where(inArray(licenseKeys.id, reservedKeys.map((key) => key.id)));
+      }
     }
 
     await tx.insert(orderStatusHistory).values({
@@ -224,9 +243,16 @@ export async function executeAutomaticDeliveryInTx(
         .where(
           and(
             eq(licenseKeys.productId, item.productId),
-            eq(licenseKeys.status, 'available'),
+            or(
+              and(
+                eq(licenseKeys.status, 'reserved'),
+                eq(licenseKeys.orderItemId, item.id),
+              ),
+              eq(licenseKeys.status, 'available'),
+            ),
           ),
         )
+        .orderBy(asc(licenseKeys.id))
         .limit(item.quantity)
         .for('update');
 
