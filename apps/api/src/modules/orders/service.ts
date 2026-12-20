@@ -267,24 +267,36 @@ export async function executeAutomaticDeliveryInTx(
     }
 
     if (item.deliveryTypeSnapshot === 'auto_license_key') {
-      const availableKeys = await tx
+      // Prefer this order item's exact reservation. Only legacy orders
+      // created before reservations existed may fall back to free stock.
+      let availableKeys = await tx
         .select()
         .from(licenseKeys)
         .where(
           and(
             eq(licenseKeys.productId, item.productId),
-            or(
-              and(
-                eq(licenseKeys.status, 'reserved'),
-                eq(licenseKeys.orderItemId, item.id),
-              ),
-              eq(licenseKeys.status, 'available'),
-            ),
+            eq(licenseKeys.status, 'reserved'),
+            eq(licenseKeys.orderItemId, item.id),
           ),
         )
         .orderBy(asc(licenseKeys.id))
         .limit(item.quantity)
         .for('update');
+
+      if (availableKeys.length === 0) {
+        availableKeys = await tx
+          .select()
+          .from(licenseKeys)
+          .where(
+            and(
+              eq(licenseKeys.productId, item.productId),
+              eq(licenseKeys.status, 'available'),
+            ),
+          )
+          .orderBy(asc(licenseKeys.id))
+          .limit(item.quantity)
+          .for('update');
+      }
 
       if (availableKeys.length < item.quantity) {
         throw new AppError(409, 'OUT_OF_LICENSE_STOCK', 'موجودی کلید فعال‌سازی کافی نیست.');
