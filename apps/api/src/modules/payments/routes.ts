@@ -31,7 +31,7 @@ paymentsRouter.post('/initiate', requireAuth, async (req: ApiRequest, res, next)
   try {
     const parsed = initiatePaymentSchema.parse(req.body);
     const adapter = getPaymentProviderAdapter();
-    const callbackUrl = `${appConfig.payment.callbackBaseUrl.replace(/\\/+$/, '')}/api/v1/payments/callback`;
+    const callbackUrl = `${appConfig.payment.callbackBaseUrl.replace(/\/+$/, '')}/api/v1/payments/callback`;
 
     // Serialize requests that reuse the same idempotency key, even when they
     // target different orders. The order row then serializes distinct keys for
