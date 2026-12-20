@@ -204,44 +204,61 @@ ordersRouter.post('/:id/refund', requireAuth, async (req: ApiRequest, res, next)
     }
     const parsed = refundRequestSchema.parse(req.body);
 
-    const [order] = await db
-      .select()
-      .from(orders)
-      .where(and(eq(orders.id, orderId), eq(orders.buyerId, req.auth!.user.id)))
-      .limit(1);
+    const result = await db.transaction(async (tx) => {
+      // Lock the order before checking or creating a refund request. This prevents
+      // concurrent requests from creating multiple pending refunds for one order.
+      const [order] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.id, orderId), eq(orders.buyerId, req.auth!.user.id)))
+        .limit(1)
+        .for('update');
 
-    if (!order) {
-      throw new AppError(404, 'ORDER_NOT_FOUND', 'سفارش یافت نشد.');
-    }
-    if (order.paymentStatus !== 'verified') {
-      throw new AppError(400, 'ORDER_NOT_PAID', 'برای سفارش پرداخت‌نشده امکان درخواست بازپرداخت وجود ندارد.');
-    }
+      if (!order) {
+        throw new AppError(404, 'ORDER_NOT_FOUND', 'سفارش یافت نشد.');
+      }
+      if (order.paymentStatus !== 'verified' || order.status === 'refunded') {
+        throw new AppError(400, 'ORDER_NOT_PAID', 'برای این سفارش در وضعیت فعلی امکان درخواست بازپرداخت وجود ندارد.');
+      }
 
-    const [refund] = await db
-      .insert(refundRequests)
-      .values({
+      const [existingRefund] = await tx
+        .select()
+        .from(refundRequests)
+        .where(and(eq(refundRequests.orderId, orderId), eq(refundRequests.status, 'pending')))
+        .limit(1);
+
+      if (existingRefund) {
+        throw new AppError(409, 'REFUND_ALREADY_PENDING', 'برای این سفارش یک درخواست بازپرداخت در انتظار بررسی وجود دارد.');
+      }
+
+      const [refund] = await tx
+        .insert(refundRequests)
+        .values({
+          orderId,
+          requestedBy: req.auth!.user.id,
+          reason: parsed.reason,
+          amountIrr: order.totalIrr,
+          status: 'pending',
+        })
+        .returning();
+
+      await tx
+        .update(orders)
+        .set({ status: 'refund_requested', updatedAt: new Date() })
+        .where(eq(orders.id, orderId));
+
+      await tx.insert(orderStatusHistory).values({
         orderId,
-        requestedBy: req.auth!.user.id,
-        reason: parsed.reason,
-        amountIrr: order.totalIrr,
-        status: 'pending',
-      })
-      .returning();
+        fromStatus: order.status,
+        toStatus: 'refund_requested',
+        changedBy: req.auth!.user.id,
+        note: parsed.reason,
+      });
 
-    await db
-      .update(orders)
-      .set({ status: 'refund_requested', updatedAt: new Date() })
-      .where(eq(orders.id, orderId));
-
-    await db.insert(orderStatusHistory).values({
-      orderId,
-      fromStatus: order.status,
-      toStatus: 'refund_requested',
-      changedBy: req.auth!.user.id,
-      note: parsed.reason,
+      return refund;
     });
 
-    sendSuccess(res, { refundRequest: refund }, 201);
+    sendSuccess(res, { refundRequest: result }, 201);
   } catch (err) {
     next(err);
   }
