@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createApiApp } from '../apps/api/src/app.ts';
@@ -104,7 +104,14 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
     const [sampleProduct] = await db
       .select()
       .from(products)
-      .where(eq(products.status, 'approved'))
+      .where(
+        and(
+          eq(products.status, 'approved'),
+          sql`not exists (
+            select 1 from license_keys lk where lk.product_id = ${products.id}
+          )`,
+        ),
+      )
       .limit(1);
 
     expect(sampleProduct).toBeDefined();
