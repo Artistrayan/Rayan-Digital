@@ -261,9 +261,8 @@ paymentsRouter.post('/callback', async (req, res, next) => {
       throw new AppError(402, 'PAYMENT_VERIFICATION_FAILED', 'تأیید پرداخت توسط درگاه بانکی رد شد.');
     }
 
-    // Finalize first. The order-row lock makes this idempotent across concurrent
-    // callbacks; the transaction is marked verified only after ledger and delivery
-    // work has committed. A retry can safely finish the status update after a crash.
+    // The finalizer commits payment status, order state, ledger entries, and
+    // delivery together. A retry after a process crash can safely re-verify.
     const settlement = await finalizeVerifiedOrderPayment(
       txRecord.orderId,
       txRecord.userId,
