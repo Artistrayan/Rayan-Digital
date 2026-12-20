@@ -88,7 +88,25 @@ export async function appendImmutableLedgerEntry(
     .limit(1);
 
   if (existing.length > 0) {
-    return existing[0];
+    const prior = existing[0];
+    const sameOperation =
+      prior.accountScope === input.accountScope &&
+      prior.sellerId === input.sellerId &&
+      prior.entryType === input.entryType &&
+      prior.direction === input.direction &&
+      prior.amountIrr === input.amountIrr &&
+      prior.orderId === (input.orderId ?? null) &&
+      prior.orderItemId === (input.orderItemId ?? null) &&
+      prior.payoutRequestId === (input.payoutRequestId ?? null);
+
+    if (!sameOperation) {
+      throw new AppError(
+        409,
+        'LEDGER_IDEMPOTENCY_CONFLICT',
+        'کلید تکرار دفترکل با عملیات مالی متفاوتی استفاده شده است.',
+      );
+    }
+    return prior;
   }
 
   const currentBalance = await getLatestBalanceInTx(tx, input.accountScope, input.sellerId);
