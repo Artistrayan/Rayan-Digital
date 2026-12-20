@@ -89,6 +89,32 @@ export async function createOrderFromCart(
   }
 
   const createdResult = await db.transaction(async (tx) => {
+    // Serialize concurrent retries that reuse one order idempotency key.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${input.idempotencyKey}, 0))`,
+    );
+
+    const [existingOrder] = await tx
+      .select()
+      .from(orders)
+      .where(eq(orders.idempotencyKey, input.idempotencyKey))
+      .limit(1);
+
+    if (existingOrder) {
+      if (existingOrder.buyerId !== buyerId) {
+        throw new AppError(
+          409,
+          'IDEMPOTENCY_KEY_CONFLICT',
+          'این کلید ثبت سفارش قبلاً توسط حساب دیگری استفاده شده است.',
+        );
+      }
+      const existingItems = await tx
+        .select()
+        .from(orderItems)
+        .where(eq(orderItems.orderId, existingOrder.id));
+      return { order: existingOrder, items: existingItems, created: false };
+    }
+
     const lineCalculations = cart.map((row) => {
       const commissionBps = row.seller?.commissionBps ?? appConfig.defaultCommissionBps;
       const calc = calculateOrderItemFinancials({
@@ -190,8 +216,12 @@ export async function createOrderFromCart(
 
     await tx.delete(cartItems).where(eq(cartItems.userId, buyerId));
 
-    return { order, items: insertedItems };
+    return { order, items: insertedItems, created: true };
   });
+
+  if (!createdResult.created) {
+    return { order: createdResult.order, items: createdResult.items };
+  }
 
   await recordAuditLog({
     actorUserId: buyerId,
