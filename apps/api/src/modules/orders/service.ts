@@ -42,6 +42,13 @@ export async function createOrderFromCart(
     .limit(1);
 
   if (existing.length > 0) {
+    if (existing[0].buyerId !== buyerId) {
+      throw new AppError(
+        409,
+        'IDEMPOTENCY_KEY_CONFLICT',
+        'این کلید ثبت سفارش قبلاً توسط حساب دیگری استفاده شده است.',
+      );
+    }
     const items = await db
       .select()
       .from(orderItems)
