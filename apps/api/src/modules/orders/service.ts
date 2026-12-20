@@ -512,7 +512,8 @@ export async function adminApproveRefund(
       .select()
       .from(refundRequests)
       .where(eq(refundRequests.id, refundId))
-      .limit(1);
+      .limit(1)
+      .for('update');
 
     if (!refund) {
       throw new AppError(404, 'REFUND_NOT_FOUND', 'درخواست بازپرداخت یافت نشد.');
@@ -535,7 +536,12 @@ export async function adminApproveRefund(
       return rejected;
     }
 
-    const [order] = await tx.select().from(orders).where(eq(orders.id, refund.orderId)).limit(1);
+    const [order] = await tx
+      .select()
+      .from(orders)
+      .where(eq(orders.id, refund.orderId))
+      .limit(1)
+      .for('update');
     if (!order || order.paymentStatus !== 'verified') {
       throw new AppError(400, 'ORDER_NOT_REFUNDABLE', 'این سفارش در وضعیت قابل بازپرداخت نیست.');
     }
