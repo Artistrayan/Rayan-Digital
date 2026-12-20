@@ -54,10 +54,8 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Generate npm lockfile and install locked dependencies
-        run: |
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          npm ci --no-audit --no-fund
+      - name: Install exact dependencies from committed lockfile
+        run: npm ci --no-audit --no-fund
 
       - name: Apply database schema
         run: npm run db:push
