@@ -388,6 +388,16 @@ export async function generateFreshDownloadLinkForBuyer(
     throw new AppError(403, 'ORDER_NOT_PAID', 'پرداخت این سفارش هنوز تأیید نشده است.');
   }
 
+  const [asset] = await db
+    .select({ id: productAssets.id })
+    .from(productAssets)
+    .where(and(eq(productAssets.id, assetId), eq(productAssets.productId, row.item.productId)))
+    .limit(1);
+
+  if (!asset) {
+    throw new AppError(404, 'ASSET_NOT_FOUND', 'فایل انتخاب‌شده متعلق به محصول این سفارش نیست.');
+  }
+
   const rawToken = generateOpaqueToken(24);
   const tokenHash = sha256Hex(rawToken);
   const expiresAt = new Date(Date.now() + appConfig.downloadTokenTtlSeconds * 1000);
