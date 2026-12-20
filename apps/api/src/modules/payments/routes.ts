@@ -1,10 +1,9 @@
 import { Router } from 'express';
-import { and, desc, eq, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, lt, ne, sql } from 'drizzle-orm';
 import { appConfig } from '../../../../../packages/config/index.ts';
 import {
   db,
   orders,
-  orderStatusHistory,
   paymentTransactions,
 } from '../../../../../packages/database/index.ts';
 import {
@@ -44,6 +43,198 @@ paymentsRouter.get(
         .limit(limit);
 
       sendSuccess(res, { transactions });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+paymentsRouter.get(
+  '/reconciliation/initiated',
+  requireAuth,
+  requirePermission('admin:payments_reconcile'),
+  async (req, res, next) => {
+    try {
+      const requestedMinutes = Number(req.query.staleMinutes ?? 15);
+      const staleMinutes = Number.isFinite(requestedMinutes)
+        ? Math.min(7 * 24 * 60, Math.max(1, Math.trunc(requestedMinutes)))
+        : 15;
+      const requestedLimit = Number(req.query.limit ?? 50);
+      const limit = Number.isFinite(requestedLimit)
+        ? Math.min(100, Math.max(1, Math.trunc(requestedLimit)))
+        : 50;
+      const cutoff = new Date(Date.now() - staleMinutes * 60_000);
+
+      const transactions = await db
+        .select({
+          id: paymentTransactions.id,
+          orderId: paymentTransactions.orderId,
+          orderNumber: orders.orderNumber,
+          provider: paymentTransactions.provider,
+          amountIrr: paymentTransactions.amountIrr,
+          status: paymentTransactions.status,
+          createdAt: paymentTransactions.createdAt,
+          updatedAt: paymentTransactions.updatedAt,
+          orderStatus: orders.status,
+          orderPaymentStatus: orders.paymentStatus,
+        })
+        .from(paymentTransactions)
+        .innerJoin(orders, eq(paymentTransactions.orderId, orders.id))
+        .where(
+          and(
+            eq(paymentTransactions.status, 'initiated'),
+            lt(paymentTransactions.createdAt, cutoff),
+          ),
+        )
+        .orderBy(paymentTransactions.createdAt)
+        .limit(limit);
+
+      sendSuccess(res, { transactions, staleMinutes });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+paymentsRouter.post(
+  '/reconciliation/:id/verify',
+  requireAuth,
+  requirePermission('admin:payments_reconcile'),
+  async (req: ApiRequest, res, next) => {
+    try {
+      const transactionId = Number(req.params.id);
+      if (!Number.isSafeInteger(transactionId) || transactionId <= 0) {
+        throw new AppError(400, 'INVALID_ID', 'شناسه تراکنش نامعتبر است.');
+      }
+
+      const [row] = await db
+        .select({
+          transaction: paymentTransactions,
+          order: orders,
+        })
+        .from(paymentTransactions)
+        .innerJoin(orders, eq(paymentTransactions.orderId, orders.id))
+        .where(eq(paymentTransactions.id, transactionId))
+        .limit(1);
+
+      if (!row) {
+        throw new AppError(404, 'PAYMENT_TX_NOT_FOUND', 'تراکنش پرداخت یافت نشد.');
+      }
+      if (row.transaction.status === 'verified') {
+        sendSuccess(res, {
+          verified: true,
+          alreadyVerified: true,
+          transactionId,
+          orderId: row.order.id,
+        });
+        return;
+      }
+      if (row.transaction.status === 'duplicate_paid') {
+        sendSuccess(res, {
+          verified: false,
+          duplicatePayment: true,
+          requiresManualReview: true,
+          transactionId,
+          orderId: row.order.id,
+        });
+        return;
+      }
+      if (row.transaction.status !== 'initiated') {
+        throw new AppError(
+          409,
+          'PAYMENT_NOT_RECONCILABLE',
+          'فقط تراکنش‌های در انتظار بررسی مجدد قابل تطبیق هستند.',
+        );
+      }
+
+      const adapter = getPaymentProviderAdapter();
+      if (!adapter.isConfigured()) {
+        throw new AppError(503, 'PAYMENT_GATEWAY_NOT_CONFIGURED', 'درگاه پرداخت پیکربندی نشده است.');
+      }
+      if (adapter.providerName !== row.transaction.provider) {
+        throw new AppError(
+          409,
+          'PAYMENT_PROVIDER_MISMATCH',
+          'درگاه فعال با درگاه ثبت‌شده برای این تراکنش مطابقت ندارد.',
+        );
+      }
+
+      // Never infer failure from a missing callback or an inconclusive provider
+      // response. A false result leaves the transaction initiated for a later
+      // reconciliation attempt; only a verified provider response can settle it.
+      const verification = await adapter.verifyPayment({
+        authority: row.transaction.authority,
+        amountIrr: row.transaction.amountIrr,
+      });
+
+      if (!verification.verified) {
+        await db
+          .update(paymentTransactions)
+          .set({
+            rawGatewayResponse: verification.rawResponse,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(paymentTransactions.id, transactionId),
+              eq(paymentTransactions.status, 'initiated'),
+            ),
+          );
+
+        await recordAuditLog({
+          actorUserId: req.auth!.user.id,
+          action: 'payment.reconciliation_pending',
+          targetType: 'payment_transaction',
+          targetId: transactionId,
+          metadata: { provider: row.transaction.provider, orderId: row.order.id },
+          req,
+        });
+
+        sendSuccess(res, {
+          verified: false,
+          pendingVerification: true,
+          transactionId,
+          orderId: row.order.id,
+        });
+        return;
+      }
+
+      const settlement = await finalizeVerifiedOrderPayment(
+        row.order.id,
+        row.transaction.userId,
+        row.transaction.id,
+        {
+          referenceId: verification.referenceId || null,
+          rawResponse: verification.rawResponse,
+        },
+      );
+
+      await recordAuditLog({
+        actorUserId: req.auth!.user.id,
+        action:
+          settlement === 'duplicate_paid'
+            ? 'payment.reconciliation_duplicate_paid'
+            : 'payment.reconciled',
+        targetType: 'payment_transaction',
+        targetId: transactionId,
+        metadata: {
+          orderId: row.order.id,
+          provider: row.transaction.provider,
+          settlement,
+          referenceId: verification.referenceId,
+        },
+        req,
+      });
+
+      sendSuccess(res, {
+        verified: settlement !== 'duplicate_paid',
+        duplicatePayment: settlement === 'duplicate_paid',
+        requiresManualReview: settlement === 'duplicate_paid',
+        alreadyVerified: settlement === 'already_verified',
+        transactionId,
+        orderId: row.order.id,
+        referenceId: verification.referenceId,
+      });
     } catch (err) {
       next(err);
     }
@@ -236,29 +427,37 @@ paymentsRouter.post('/callback', async (req, res, next) => {
     });
 
     if (!verifyRes.verified) {
+      // A negative or inconclusive verification response is not enough to
+      // prove non-payment. Keep the transaction reconcilable and never turn a
+      // missing/late gateway confirmation into a false failed payment.
       await db
         .update(paymentTransactions)
         .set({
-          status: 'failed',
           rawGatewayResponse: verifyRes.rawResponse,
           updatedAt: new Date(),
         })
         .where(
           and(
             eq(paymentTransactions.id, txRecord.id),
-            ne(paymentTransactions.status, 'verified'),
+            eq(paymentTransactions.status, 'initiated'),
           ),
         );
 
-      await db.insert(orderStatusHistory).values({
-        orderId: txRecord.orderId,
-        fromStatus: 'pending_payment',
-        toStatus: 'pending_payment',
-        changedBy: null,
-        note: 'تأیید تراکنش در درگاه پرداخت ناموفق بود.',
+      await recordAuditLog({
+        actorUserId: txRecord.userId,
+        action: 'payment.verification_pending',
+        targetType: 'payment_transaction',
+        targetId: txRecord.id,
+        metadata: { orderId: txRecord.orderId, provider: txRecord.provider },
+        req,
       });
 
-      throw new AppError(402, 'PAYMENT_VERIFICATION_FAILED', 'تأیید پرداخت توسط درگاه بانکی رد شد.');
+      sendSuccess(res, {
+        verified: false,
+        pendingVerification: true,
+        orderId: txRecord.orderId,
+      });
+      return;
     }
 
     // The finalizer commits payment status, order state, ledger entries, and
