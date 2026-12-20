@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { appConfig } from '../../../../../packages/config/index.ts';
 import {
   db,
@@ -13,11 +13,42 @@ import {
 } from '../../../../../packages/validation/index.ts';
 import { recordAuditLog } from '../../core/audit.ts';
 import { AppError, sendSuccess } from '../../core/errors.ts';
-import { requireAuth, type ApiRequest } from '../auth/middleware.ts';
+import { requireAuth, requirePermission, type ApiRequest } from '../auth/middleware.ts';
 import { finalizeVerifiedOrderPayment } from '../orders/service.ts';
 import { getPaymentProviderAdapter } from './adapter.ts';
 
 export const paymentsRouter = Router();
+
+paymentsRouter.get(
+  '/duplicate-payments',
+  requireAuth,
+  requirePermission('admin:ledger_read'),
+  async (req, res, next) => {
+    try {
+      const requestedLimit = Number(req.query.limit ?? 50);
+      const limit = Number.isFinite(requestedLimit)
+        ? Math.min(100, Math.max(1, Math.trunc(requestedLimit)))
+        : 50;
+
+      const transactions = await db
+        .select({
+          transaction: paymentTransactions,
+          orderNumber: orders.orderNumber,
+          orderStatus: orders.status,
+          orderPaymentStatus: orders.paymentStatus,
+        })
+        .from(paymentTransactions)
+        .innerJoin(orders, eq(paymentTransactions.orderId, orders.id))
+        .where(eq(paymentTransactions.status, 'duplicate_paid'))
+        .orderBy(desc(paymentTransactions.updatedAt))
+        .limit(limit);
+
+      sendSuccess(res, { transactions });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 paymentsRouter.get('/provider-status', (_req, res) => {
   const adapter = getPaymentProviderAdapter();
