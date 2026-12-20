@@ -10,6 +10,7 @@ import {
   orderItems,
   orders,
   orderStatusHistory,
+  paymentTransactions,
   productAssets,
   products,
   refundRequests,
@@ -421,17 +422,79 @@ export async function executeAutomaticDeliveryInTx(
 export async function finalizeVerifiedOrderPayment(
   orderId: number,
   buyerId: number,
-): Promise<void> {
-  await db.transaction(async (tx) => {
+  paymentTransactionId: number,
+  verification: {
+    referenceId?: string | null;
+    rawResponse: Record<string, unknown>;
+  },
+): Promise<'verified' | 'duplicate_paid' | 'already_verified'> {
+  return db.transaction(async (tx) => {
+    // Lock order first for a single serialization point across all payment
+    // authorities belonging to this order.
     const [order] = await tx
       .select()
       .from(orders)
       .where(eq(orders.id, orderId))
       .limit(1)
       .for('update');
-    // The order row is the serialization point for all callbacks for this order.
-    // Only the transaction that changes an unpaid order can create ledger entries and deliveries.
-    if (!order || order.paymentStatus === 'verified') return;
+
+    if (!order) {
+      throw new AppError(404, 'ORDER_NOT_FOUND', 'سفارش پرداخت یافت نشد.');
+    }
+
+    const [payment] = await tx
+      .select()
+      .from(paymentTransactions)
+      .where(eq(paymentTransactions.id, paymentTransactionId))
+      .limit(1)
+      .for('update');
+
+    if (
+      !payment ||
+      payment.orderId !== order.id ||
+      payment.userId !== buyerId ||
+      order.buyerId !== buyerId
+    ) {
+      throw new AppError(409, 'PAYMENT_ORDER_BINDING_INVALID', 'تراکنش پرداخت با سفارش مطابقت ندارد.');
+    }
+    if (payment.amountIrr !== order.totalIrr) {
+      throw new AppError(409, 'PAYMENT_AMOUNT_MISMATCH', 'مبلغ تأییدشده با مبلغ سفارش مطابقت ندارد.');
+    }
+
+    if (payment.status === 'verified') return 'already_verified';
+    if (payment.status === 'duplicate_paid') return 'duplicate_paid';
+
+    const verifiedPayments = await tx
+      .select({ id: paymentTransactions.id })
+      .from(paymentTransactions)
+      .where(
+        and(
+          eq(paymentTransactions.orderId, order.id),
+          eq(paymentTransactions.status, 'verified'),
+        ),
+      )
+      .limit(1);
+
+    // A different authority has already settled this order, or the order was
+    // cancelled/refunded before this late success arrived. Never fulfil twice.
+    if (
+      order.paymentStatus === 'verified' ||
+      order.paymentStatus === 'refunded' ||
+      order.status === 'cancelled' ||
+      (verifiedPayments.length > 0 && verifiedPayments[0].id !== payment.id)
+    ) {
+      await tx
+        .update(paymentTransactions)
+        .set({
+          status: 'duplicate_paid',
+          referenceId: verification.referenceId ?? null,
+          rawGatewayResponse: verification.rawResponse,
+          verifiedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(paymentTransactions.id, payment.id));
+      return 'duplicate_paid';
+    }
 
     const items = await tx.select().from(orderItems).where(eq(orderItems.orderId, orderId));
 
@@ -460,6 +523,21 @@ export async function finalizeVerifiedOrderPayment(
         updatedAt: new Date(),
       })
       .where(eq(orders.id, orderId));
+
+    // Commit payment status together with order settlement, ledger entries and
+    // delivery. This removes the crash window between two independent commits.
+    await tx
+      .update(paymentTransactions)
+      .set({
+        status: 'verified',
+        referenceId: verification.referenceId ?? null,
+        rawGatewayResponse: verification.rawResponse,
+        verifiedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(paymentTransactions.id, payment.id));
+
+    return 'verified';
   });
 }
 
