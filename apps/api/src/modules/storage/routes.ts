@@ -61,6 +61,16 @@ storageRouter.get('/download/:token', requireAuth, async (req: ApiRequest, res, 
       throw new AppError(404, 'ASSET_NOT_FOUND', 'فایل متصل به این تحویل یافت نشد.');
     }
 
+    if (record.asset.productId !== record.item.productId) {
+      throw new AppError(404, 'ASSET_NOT_FOUND', 'فایل به این محصول تعلق ندارد.');
+    }
+
+    const loaded = await readPrivateAssetForDelivery({
+      storageDriver: record.asset.storageDriver,
+      storageKey: record.asset.storageKey,
+      originalFilename: record.asset.originalFilename,
+    });
+
     // The limit check and increment must be one conditional write. A prior
     // read followed by an unconditional increment allows concurrent requests
     // to exceed maxDownloads.
@@ -83,6 +93,7 @@ storageRouter.get('/download/:token', requireAuth, async (req: ApiRequest, res, 
       throw new AppError(403, 'DOWNLOAD_LIMIT_REACHED', 'سقف تعداد دفعات دانلود این فایل تکمیل شده است یا لینک منقضی شده است.');
     }
 
+
     await recordAuditLog({
       actorUserId: req.auth!.user.id,
       action: 'delivery.asset_downloaded',
@@ -92,11 +103,7 @@ storageRouter.get('/download/:token', requireAuth, async (req: ApiRequest, res, 
       req,
     });
 
-    const loaded = await readPrivateAssetForDelivery({
-      storageDriver: record.asset.storageDriver,
-      storageKey: record.asset.storageKey,
-      originalFilename: record.asset.originalFilename,
-    });
+
 
     if (loaded.type === 'presigned_url') {
       res.redirect(302, loaded.url);

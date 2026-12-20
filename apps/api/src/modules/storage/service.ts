@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { appConfig } from '../../../../../packages/config/index.ts';
 import { AppError } from '../../core/errors.ts';
@@ -177,6 +177,20 @@ export async function readPrivateAssetForDelivery(params: {
       throw new AppError(503, 'STORAGE_NOT_CONFIGURED', 'پیکربندی S3/R2 برای این فایل کامل نیست.');
     }
     const client = getS3Client();
+    try {
+      await client.send(
+        new HeadObjectCommand({
+          Bucket: appConfig.s3.bucket,
+          Key: params.storageKey,
+        }),
+      );
+    } catch (error) {
+      const failure = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (failure.name === 'NotFound' || failure.name === 'NoSuchKey' || failure.$metadata?.httpStatusCode === 404) {
+        throw new AppError(404, 'ASSET_FILE_MISSING', 'فایل محصول روی ذخیره‌ساز یافت نشد.');
+      }
+      throw new AppError(503, 'STORAGE_UNAVAILABLE', 'در حال حاضر امکان خواندن فایل از ذخیره‌ساز وجود ندارد.');
+    }
     const url = await getSignedUrl(
       client,
       new GetObjectCommand({
