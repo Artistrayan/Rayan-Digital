@@ -264,10 +264,29 @@ export async function createSellerPayoutRequest(
     .limit(1);
 
   if (existingIdem.length > 0) {
+    if (existingIdem[0].sellerId !== seller.id || existingIdem[0].requestedBy !== userId) {
+      throw new AppError(
+        409,
+        'IDEMPOTENCY_KEY_CONFLICT',
+        'این کلید تسویه قبلاً توسط حساب یا فروشگاه دیگری استفاده شده است.',
+      );
+    }
     return existingIdem[0];
   }
 
   const payout = await db.transaction(async (tx) => {
+    // Serialize payout balance checks for this seller. Without a row lock,
+    // simultaneous requests can both observe the same available balance.
+    const [lockedSeller] = await tx
+      .select({ id: sellers.id })
+      .from(sellers)
+      .where(eq(sellers.id, seller.id))
+      .for('update');
+
+    if (!lockedSeller) {
+      throw new AppError(404, 'SELLER_NOT_FOUND', 'فروشنده یافت نشد.');
+    }
+
     const balance = await getLatestBalanceInTx(tx, 'seller', seller.id);
     if (balance < input.amountIrr) {
       throw new AppError(400, 'INSUFFICIENT_BALANCE', 'موجودی قابل تسویه شما کافی نیست.');
@@ -326,7 +345,8 @@ export async function adminReviewPayoutRequest(
       .select()
       .from(payoutRequests)
       .where(eq(payoutRequests.id, payoutId))
-      .limit(1);
+      .limit(1)
+      .for('update');
 
     if (!payout) {
       throw new AppError(404, 'PAYOUT_NOT_FOUND', 'درخواست تسویه یافت نشد.');

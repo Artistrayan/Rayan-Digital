@@ -227,7 +227,8 @@ export async function executeAutomaticDeliveryInTx(
             eq(licenseKeys.status, 'available'),
           ),
         )
-        .limit(item.quantity);
+        .limit(item.quantity)
+        .for('update');
 
       if (availableKeys.length < item.quantity) {
         throw new AppError(409, 'OUT_OF_LICENSE_STOCK', 'موجودی کلید فعال‌سازی کافی نیست.');

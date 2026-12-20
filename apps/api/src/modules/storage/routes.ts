@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, gt, lt, sql } from 'drizzle-orm';
 import {
   db,
   deliveryRecords,
@@ -57,21 +57,31 @@ storageRouter.get('/download/:token', requireAuth, async (req: ApiRequest, res, 
       throw new AppError(403, 'ORDER_NOT_PAID', 'پرداخت این سفارش هنوز تأیید نشده است.');
     }
 
-    if (record.delivery.downloadCount >= record.delivery.maxDownloads) {
-      throw new AppError(403, 'DOWNLOAD_LIMIT_REACHED', 'سقف تعداد دفعات دانلود این فایل تکمیل شده است.');
-    }
-
     if (!record.asset) {
       throw new AppError(404, 'ASSET_NOT_FOUND', 'فایل متصل به این تحویل یافت نشد.');
     }
 
-    await db
+    // The limit check and increment must be one conditional write. A prior
+    // read followed by an unconditional increment allows concurrent requests
+    // to exceed maxDownloads.
+    const [downloadClaim] = await db
       .update(deliveryRecords)
       .set({
         downloadCount: sql`${deliveryRecords.downloadCount} + 1`,
         updatedAt: new Date(),
       })
-      .where(eq(deliveryRecords.id, record.delivery.id));
+      .where(
+        and(
+          eq(deliveryRecords.id, record.delivery.id),
+          lt(deliveryRecords.downloadCount, deliveryRecords.maxDownloads),
+          gt(deliveryRecords.downloadExpiresAt, now),
+        ),
+      )
+      .returning({ id: deliveryRecords.id });
+
+    if (!downloadClaim) {
+      throw new AppError(403, 'DOWNLOAD_LIMIT_REACHED', 'سقف تعداد دفعات دانلود این فایل تکمیل شده است یا لینک منقضی شده است.');
+    }
 
     await recordAuditLog({
       actorUserId: req.auth!.user.id,
