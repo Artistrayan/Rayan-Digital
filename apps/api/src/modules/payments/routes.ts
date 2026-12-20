@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { appConfig } from '../../../../../packages/config/index.ts';
 import {
   db,
@@ -30,85 +30,123 @@ paymentsRouter.get('/provider-status', (_req, res) => {
 paymentsRouter.post('/initiate', requireAuth, async (req: ApiRequest, res, next) => {
   try {
     const parsed = initiatePaymentSchema.parse(req.body);
-    const [order] = await db
-      .select()
-      .from(orders)
-      .where(and(eq(orders.id, parsed.orderId), eq(orders.buyerId, req.auth!.user.id)))
-      .limit(1);
-
-    if (!order) {
-      throw new AppError(404, 'ORDER_NOT_FOUND', 'سفارش یافت نشد.');
-    }
-    if (order.paymentStatus === 'verified') {
-      throw new AppError(409, 'ORDER_ALREADY_PAID', 'این سفارش قبلاً پرداخت شده است.');
-    }
-    if (order.status === 'cancelled') {
-      throw new AppError(400, 'ORDER_CANCELLED', 'سفارش لغو شده قابل پرداخت نیست.');
-    }
-
-    const existingTx = await db
-      .select()
-      .from(paymentTransactions)
-      .where(eq(paymentTransactions.idempotencyKey, parsed.idempotencyKey))
-      .limit(1);
-
-    if (existingTx.length > 0) {
-      const existing = existingTx[0];
-      if (existing.userId !== req.auth!.user.id || existing.orderId !== order.id) {
-        throw new AppError(
-          409,
-          'IDEMPOTENCY_KEY_CONFLICT',
-          'این کلید پرداخت قبلاً برای سفارش یا حساب دیگری استفاده شده است.',
-        );
-      }
-      sendSuccess(res, { transaction: existing });
-      return;
-    }
-
     const adapter = getPaymentProviderAdapter();
     const callbackUrl = `${appConfig.payment.callbackBaseUrl.replace(/\/+$/, '')}/api/v1/payments/callback`;
 
-    const gatewayResult = await adapter.initiatePayment({
-      orderId: order.id,
-      orderNumber: order.orderNumber,
-      amountIrr: order.totalIrr,
-      callbackUrl,
-      description: `پرداخت سفارش ${order.orderNumber} در Rayan Digital Market`,
-      buyerEmail: req.auth!.user.email,
-      buyerPhone: req.auth!.user.phone,
-    });
+    // Serialize requests that reuse the same idempotency key, even when they
+    // target different orders. The order row then serializes distinct keys for
+    // the same order. Both locks are transaction-scoped and released on failure.
+    const result = await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${parsed.idempotencyKey}, 0))`,
+      );
 
-    const [txRecord] = await db
-      .insert(paymentTransactions)
-      .values({
+      const [order] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.id, parsed.orderId), eq(orders.buyerId, req.auth!.user.id)))
+        .limit(1)
+        .for('update');
+
+      if (!order) {
+        throw new AppError(404, 'ORDER_NOT_FOUND', 'سفارش یافت نشد.');
+      }
+      if (order.paymentStatus === 'verified') {
+        throw new AppError(409, 'ORDER_ALREADY_PAID', 'این سفارش قبلاً پرداخت شده است.');
+      }
+      if (order.status === 'cancelled') {
+        throw new AppError(400, 'ORDER_CANCELLED', 'سفارش لغو شده قابل پرداخت نیست.');
+      }
+
+      const [existing] = await tx
+        .select()
+        .from(paymentTransactions)
+        .where(eq(paymentTransactions.idempotencyKey, parsed.idempotencyKey))
+        .limit(1);
+
+      if (existing) {
+        if (existing.userId !== req.auth!.user.id || existing.orderId !== order.id) {
+          throw new AppError(
+            409,
+            'IDEMPOTENCY_KEY_CONFLICT',
+            'این کلید پرداخت قبلاً برای سفارش یا حساب دیگری استفاده شده است.',
+          );
+        }
+        return { transaction: existing, redirectUrl: null, created: false };
+      }
+
+      const [pendingTransaction] = await tx
+        .select()
+        .from(paymentTransactions)
+        .where(
+          and(
+            eq(paymentTransactions.orderId, order.id),
+            eq(paymentTransactions.status, 'initiated'),
+          ),
+        )
+        .limit(1);
+
+      if (pendingTransaction) {
+        throw new AppError(
+          409,
+          'PAYMENT_ALREADY_INITIATED',
+          'برای این سفارش یک نشست پرداخت فعال وجود دارد؛ ابتدا همان پرداخت را تکمیل کنید.',
+        );
+      }
+
+      // Keep the order lock until the provider authority and local transaction
+      // are committed. This prevents parallel requests with different keys from
+      // opening multiple gateway sessions for one order.
+      const gatewayResult = await adapter.initiatePayment({
         orderId: order.id,
-        userId: req.auth!.user.id,
-        provider: gatewayResult.provider,
-        authority: gatewayResult.authority,
+        orderNumber: order.orderNumber,
         amountIrr: order.totalIrr,
-        status: 'initiated',
-        idempotencyKey: parsed.idempotencyKey,
-        rawGatewayResponse: gatewayResult.rawResponse,
-      })
-      .returning();
+        callbackUrl,
+        description: `پرداخت سفارش ${order.orderNumber} در Rayan Digital Market`,
+        buyerEmail: req.auth!.user.email,
+        buyerPhone: req.auth!.user.phone,
+      });
 
-    await db
-      .update(orders)
-      .set({ paymentStatus: 'pending_gateway', updatedAt: new Date() })
-      .where(eq(orders.id, order.id));
+      const [transaction] = await tx
+        .insert(paymentTransactions)
+        .values({
+          orderId: order.id,
+          userId: req.auth!.user.id,
+          provider: gatewayResult.provider,
+          authority: gatewayResult.authority,
+          amountIrr: order.totalIrr,
+          status: 'initiated',
+          idempotencyKey: parsed.idempotencyKey,
+          rawGatewayResponse: gatewayResult.rawResponse,
+        })
+        .returning();
 
-    await recordAuditLog({
-      actorUserId: req.auth!.user.id,
-      action: 'payment.initiated',
-      targetType: 'payment_transaction',
-      targetId: txRecord.id,
-      metadata: { provider: gatewayResult.provider, authority: gatewayResult.authority },
-      req,
+      await tx
+        .update(orders)
+        .set({ paymentStatus: 'pending_gateway', updatedAt: new Date() })
+        .where(eq(orders.id, order.id));
+
+      return {
+        transaction,
+        redirectUrl: gatewayResult.redirectUrl,
+        created: true,
+      };
     });
+
+    if (result.created) {
+      await recordAuditLog({
+        actorUserId: req.auth!.user.id,
+        action: 'payment.initiated',
+        targetType: 'payment_transaction',
+        targetId: result.transaction.id,
+        metadata: { provider: result.transaction.provider, authority: result.transaction.authority },
+        req,
+      });
+    }
 
     sendSuccess(res, {
-      transaction: txRecord,
-      redirectUrl: gatewayResult.redirectUrl,
+      transaction: result.transaction,
+      ...(result.redirectUrl ? { redirectUrl: result.redirectUrl } : {}),
     });
   } catch (err) {
     next(err);
@@ -161,8 +199,7 @@ paymentsRouter.post('/callback', async (req, res, next) => {
       return;
     }
 
-    const adapter = getPaymentProviderAdapter();
-    const verifyRes = await adapter.verifyPayment({
+    const verifyRes = await getPaymentProviderAdapter().verifyPayment({
       authority: txRecord.authority,
       amountIrr: txRecord.amountIrr,
     });
