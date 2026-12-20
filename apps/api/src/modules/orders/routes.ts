@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, ne } from 'drizzle-orm';
 import {
   cartItems,
   db,
@@ -155,31 +155,57 @@ ordersRouter.post('/:id/cancel', requireAuth, async (req: ApiRequest, res, next)
       throw new AppError(400, 'INVALID_ID', 'شناسه سفارش نامعتبر است.');
     }
 
-    const [order] = await db
-      .select()
-      .from(orders)
-      .where(and(eq(orders.id, orderId), eq(orders.buyerId, req.auth!.user.id)))
-      .limit(1);
+    const cancelled = await db.transaction(async (tx) => {
+      // The order row is the shared serialization point used by payment
+      // initiation and successful payment finalization.
+      const [order] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.id, orderId), eq(orders.buyerId, req.auth!.user.id)))
+        .limit(1)
+        .for('update');
 
-    if (!order) {
-      throw new AppError(404, 'ORDER_NOT_FOUND', 'سفارش یافت نشد.');
-    }
-    if (order.paymentStatus === 'verified' || order.status !== 'pending_payment') {
-      throw new AppError(400, 'ORDER_CANNOT_CANCEL', 'فقط سفارش‌های در انتظار پرداخت قابل لغو هستند.');
-    }
+      if (!order) {
+        throw new AppError(404, 'ORDER_NOT_FOUND', 'سفارش یافت نشد.');
+      }
+      if (
+        order.status !== 'pending_payment' ||
+        order.paymentStatus === 'verified' ||
+        order.paymentStatus === 'pending_gateway'
+      ) {
+        throw new AppError(
+          409,
+          'ORDER_CANNOT_CANCEL',
+          'فقط سفارش‌های در انتظار پرداخت که نشست فعال درگاه ندارند قابل لغو هستند.',
+        );
+      }
 
-    const [updated] = await db
-      .update(orders)
-      .set({ status: 'cancelled', cancelledAt: new Date(), updatedAt: new Date() })
-      .where(eq(orders.id, orderId))
-      .returning();
+      const [updated] = await tx
+        .update(orders)
+        .set({ status: 'cancelled', cancelledAt: new Date(), updatedAt: new Date() })
+        .where(
+          and(
+            eq(orders.id, orderId),
+            eq(orders.status, 'pending_payment'),
+            ne(orders.paymentStatus, 'verified'),
+            ne(orders.paymentStatus, 'pending_gateway'),
+          ),
+        )
+        .returning();
 
-    await db.insert(orderStatusHistory).values({
-      orderId,
-      fromStatus: order.status,
-      toStatus: 'cancelled',
-      changedBy: req.auth!.user.id,
-      note: 'لغو سفارش توسط خریدار',
+      if (!updated) {
+        throw new AppError(409, 'ORDER_CANNOT_CANCEL', 'وضعیت سفارش تغییر کرده است؛ دوباره تلاش کنید.');
+      }
+
+      await tx.insert(orderStatusHistory).values({
+        orderId,
+        fromStatus: order.status,
+        toStatus: 'cancelled',
+        changedBy: req.auth!.user.id,
+        note: 'لغو سفارش توسط خریدار',
+      });
+
+      return updated;
     });
 
     await recordAuditLog({
@@ -190,7 +216,7 @@ ordersRouter.post('/:id/cancel', requireAuth, async (req: ApiRequest, res, next)
       req,
     });
 
-    sendSuccess(res, { order: updated });
+    sendSuccess(res, { order: cancelled });
   } catch (err) {
     next(err);
   }

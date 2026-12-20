@@ -137,5 +137,38 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
       .send({ orderId, idempotencyKey: `test_pay_${runId}` });
 
     expect([503, 502]).toContain(payRes.status);
+
+    // An active gateway session must not be cancelled while a payment callback
+    // could still settle the order.
+    await db
+      .update(orders)
+      .set({ paymentStatus: 'pending_gateway' })
+      .where(eq(orders.id, orderId));
+
+    const blockedCancel = await request(app)
+      .post(`/api/v1/orders/${orderId}/cancel`)
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .send();
+    expect(blockedCancel.status).toBe(409);
+    expect(blockedCancel.body.error.code).toBe('ORDER_CANNOT_CANCEL');
+
+    await db
+      .update(orders)
+      .set({ paymentStatus: 'unpaid' })
+      .where(eq(orders.id, orderId));
+
+    const cancelRes = await request(app)
+      .post(`/api/v1/orders/${orderId}/cancel`)
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .send();
+    expect(cancelRes.status).toBe(200);
+    expect(cancelRes.body.data.order.status).toBe('cancelled');
+
+    const payCancelledOrder = await request(app)
+      .post('/api/v1/payments/initiate')
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .send({ orderId, idempotencyKey: `test_pay_cancelled_${runId}` });
+    expect(payCancelledOrder.status).toBe(400);
+    expect(payCancelledOrder.body.error.code).toBe('ORDER_CANCELLED');
   });
 });
