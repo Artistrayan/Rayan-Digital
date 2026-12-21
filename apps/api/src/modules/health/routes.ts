@@ -44,7 +44,12 @@ healthRouter.get('/', async (_req, res) => {
         redis,
         queues,
         storage: {
-          driver: isS3Configured() ? 's3_r2' : 'local_private',
+          driver: isS3Configured()
+            ? 's3_r2'
+            : process.env['RUNTIME_TARGET'] === 'cloudflare-worker'
+              ? 'unavailable'
+              : 'local_private',
+          available: isS3Configured() || process.env['RUNTIME_TARGET'] !== 'cloudflare-worker',
           s3Configured: isS3Configured(),
         },
         malwareScanner: {
