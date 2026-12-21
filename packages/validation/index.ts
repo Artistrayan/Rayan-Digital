@@ -199,6 +199,11 @@ export const paymentCallbackSchema = z.object({
   referenceId: z.string().trim().max(255).optional(),
 });
 
+export const adminDuplicatePaymentReviewSchema = z.object({
+  status: z.enum(['in_review', 'refund_follow_up', 'resolved', 'closed_no_refund']),
+  reviewNote: z.string().trim().min(5).max(1000),
+});
+
 export const manualFulfillmentSubmitSchema = z.object({
   message: z.string().trim().min(2).max(4000),
   deliveryPayload: z.string().trim().max(4000).optional(),
