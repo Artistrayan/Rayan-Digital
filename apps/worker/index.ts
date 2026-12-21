@@ -64,4 +64,10 @@ const server = createServer((req, res) => {
     });
 });
 
-export default httpServerHandler(server);
+// Register a deterministic internal port before creating the Worker bridge.
+// Passing the Server directly makes the bridge choose an implicit port, which
+// can require random-value generation during global-scope validation.
+const HTTP_BRIDGE_PORT = 8787;
+server.listen(HTTP_BRIDGE_PORT);
+
+export default httpServerHandler({ port: HTTP_BRIDGE_PORT });
