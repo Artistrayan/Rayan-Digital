@@ -47,7 +47,7 @@ export const createPool = (): Pool => {
 
 // Keep the conventional pool for Node deployments and test tooling. Workers
 // must never retain a pg Pool or Client between invocations.
-export const pool: Pool | undefined = isCloudflareWorker ? undefined : createPool();
+export const pool = (isCloudflareWorker ? undefined : createPool()) as Pool;
 const nodeDatabase: Database | undefined = pool ? drizzle(pool, { schema }) : undefined;
 
 export async function withDatabaseClient<T>(operation: () => Promise<T>): Promise<T> {
