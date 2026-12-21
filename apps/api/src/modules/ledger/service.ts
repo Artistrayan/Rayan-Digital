@@ -418,7 +418,7 @@ export async function createSellerPayoutRequest(
     throw new AppError(
       400,
       'MIN_PAYOUT_NOT_MET',
-      `حداقل مبلغ درخواست تسویه ${appConfig.minPayoutAmountIrr.toLocaleString('fa-IR')} ریال است.`,
+      `حداقل مبلغ درخواست تسویه ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(appConfig.minPayoutAmountIrr / 100)} است.`,
     );
   }
 
