@@ -29,6 +29,16 @@ This deployment target runs the existing Express API through Cloudflare's Node H
 6. Configure `APP_URL` to the deployed `workers.dev` URL and set `PLATFORM_ADMIN_EMAIL` and `ADMIN_BOOTSTRAP_PASSCODE` only when performing the controlled first-admin bootstrap.
 7. Add optional integrations only when real credentials are available: payment gateway, SMTP, SMS and malware scanner.
 
+## Initialize the production Neon schema
+
+The CI database is disposable and is not the production Neon database. Before serving real API traffic:
+
+1. In GitHub repository Settings → Secrets and variables → Actions, add the secret `PRODUCTION_SQL_DATABASE_URL` using Neon's direct (non-pooled) PostgreSQL connection URL. Do not paste it into chat, source files, or build logs.
+2. Open Actions → **Migrate Production Neon Database** → Run workflow on `main`.
+3. Confirm both schema synchronization and the versioned migration step complete successfully. This workflow deliberately does not seed demo products or preview catalog data.
+
+The Hyperdrive configuration should point to the same Neon database using its direct origin URL. Hyperdrive provides the connection pooling.
+
 ## Build and deployment
 
 Build command: `npm ci && npm run build`
