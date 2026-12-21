@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, lte, or, sql } from 'drizzle-orm';
 import type { Request } from 'express';
 import {
   categories,
@@ -60,12 +60,19 @@ export async function listPublicProducts(filters: {
       .where(eq(categories.slug, filters.categorySlug))
       .limit(1);
     if (cat) {
-      const childCats = await db
-        .select({ id: categories.id })
-        .from(categories)
-        .where(eq(categories.parentId, cat.id));
-      const catIds = [cat.id, ...childCats.map((c) => c.id)];
-      conditions.push(inArray(products.categoryId, catIds));
+      // Traverse the complete category subtree in PostgreSQL. UNION (rather
+      // than UNION ALL) also makes this safe if malformed legacy data contains
+      // a parent cycle: each category ID is visited at most once.
+      conditions.push(sql`${products.categoryId} IN (
+        WITH RECURSIVE category_tree(id) AS (
+          SELECT ${cat.id}::integer
+          UNION
+          SELECT child.id
+          FROM categories AS child
+          INNER JOIN category_tree AS parent ON child.parent_id = parent.id
+        )
+        SELECT id FROM category_tree
+      )`);
     } else {
       return { items: [], total: 0, page, pageSize };
     }
