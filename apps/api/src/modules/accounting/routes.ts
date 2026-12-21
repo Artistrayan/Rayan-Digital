@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { sql } from 'drizzle-orm';
 import { db } from '../../../../../packages/database/index.ts';
-import { sendSuccess } from '../../core/errors.ts';
+import { AppError, sendSuccess } from '../../core/errors.ts';
 import { requireAuth, requirePermission, type ApiRequest } from '../auth/middleware.ts';
 
 export const accountingRouter = Router();
