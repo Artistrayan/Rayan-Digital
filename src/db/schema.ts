@@ -676,7 +676,8 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   }),
   sessions: many(sessions),
   orders: many(orders),
-  productReviews: many(productReviews),
+  productReviews: many(productReviews, { relationName: 'buyerReviews' }),
+  moderatedProductReviews: many(productReviews, { relationName: 'reviewModerations' }),
 }));
 
 export const sellersRelations = relations(sellers, ({ one, many }) => ({
@@ -691,6 +692,27 @@ export const sellersRelations = relations(sellers, ({ one, many }) => ({
 export const categoriesRelations = relations(categories, ({ many }) => ({
   attributes: many(categoryAttributes),
   products: many(products),
+}));
+
+export const productReviewsRelations = relations(productReviews, ({ one }) => ({
+  product: one(products, {
+    fields: [productReviews.productId],
+    references: [products.id],
+  }),
+  orderItem: one(orderItems, {
+    fields: [productReviews.orderItemId],
+    references: [orderItems.id],
+  }),
+  buyer: one(users, {
+    fields: [productReviews.buyerId],
+    references: [users.id],
+    relationName: 'buyerReviews',
+  }),
+  reviewer: one(users, {
+    fields: [productReviews.reviewedBy],
+    references: [users.id],
+    relationName: 'reviewModerations',
+  }),
 }));
 
 export const productsRelations = relations(products, ({ one, many }) => ({
