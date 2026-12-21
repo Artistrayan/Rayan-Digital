@@ -5,7 +5,7 @@ import {
   type DeliveryType,
   type ProductType,
 } from '../../packages/contracts/index.ts';
-import { apiRequest, ApiClientError, formatToman, type AuthSessionState } from '../lib/api.ts';
+import { apiRequest, ApiClientError, formatUSD, type AuthSessionState } from '../lib/api.ts';
 import type { CategoryDto } from './StorefrontView.tsx';
 
 interface SellerDto {
@@ -108,7 +108,7 @@ export function SellerPortalView({
   const [productDesc, setProductDesc] = useState('');
   const [productType, setProductType] = useState<ProductType>('software');
   const [deliveryType, setDeliveryType] = useState<DeliveryType>('auto_file');
-  const [priceIrr, setPriceIrr] = useState('1500000');
+  const [priceIrr, setPriceIrr] = useState('19.99');
   const [dynAttrs, setDynAttrs] = useState<Record<string, unknown>>({});
 
   // Product Inventory (License Keys + Private File Upload)
@@ -123,7 +123,7 @@ export function SellerPortalView({
   const [fulfillPayload, setFulfillPayload] = useState('');
 
   // Payout form
-  const [payoutAmount, setPayoutAmount] = useState('500000');
+  const [payoutAmount, setPayoutAmount] = useState('10.00');
 
   const loadData = async () => {
     if (!session) return;
@@ -229,7 +229,7 @@ export function SellerPortalView({
           description: productDesc,
           productType,
           deliveryType,
-          priceIrr: Number(priceIrr),
+          priceIrr: Math.round(Number(priceIrr) * 100),
           attributes: dynAttrs,
           submitForReview: true,
         }),
@@ -341,7 +341,7 @@ export function SellerPortalView({
       await apiRequest('/ledger/payouts', {
         method: 'POST',
         body: JSON.stringify({
-          amountIrr: Number(payoutAmount),
+          amountIrr: Math.round(Number(payoutAmount) * 100),
           idempotencyKey: `payout_${Date.now()}`,
         }),
       });
@@ -363,7 +363,7 @@ export function SellerPortalView({
           <div className="text-left">
             <p className="text-xs text-slate-500">موجودی قابل تسویه</p>
             <p className="font-mono-num text-base font-bold text-slate-900">
-              {formatToman(report?.availableBalanceIrr ?? 0)}
+              {formatUSD(report?.availableBalanceIrr ?? 0)}
             </p>
           </div>
         )}
@@ -422,27 +422,27 @@ export function SellerPortalView({
                   <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
                     <div className="rounded-xl border border-slate-200 bg-white p-4">
                       <p className="text-xs text-slate-500">فروش ناخالص</p>
-                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatToman(report.grossSalesIrr)}</p>
+                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatUSD(report.grossSalesIrr)}</p>
                     </div>
                     <div className="rounded-xl border border-slate-200 bg-white p-4">
                       <p className="text-xs text-slate-500">درآمد خالص</p>
-                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatToman(report.totalNetEarningsIrr)}</p>
+                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatUSD(report.totalNetEarningsIrr)}</p>
                     </div>
                     <div className="rounded-xl border border-slate-200 bg-white p-4">
                       <p className="text-xs text-slate-500">کمیسیون پلتفرم</p>
-                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatToman(report.totalCommissionIrr)}</p>
+                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatUSD(report.totalCommissionIrr)}</p>
                     </div>
                     <div className="rounded-xl border border-slate-200 bg-white p-4">
                       <p className="text-xs text-slate-500">بازپرداخت‌ها</p>
-                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatToman(report.totalRefundedIrr)}</p>
+                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatUSD(report.totalRefundedIrr)}</p>
                     </div>
                     <div className="rounded-xl border border-slate-200 bg-white p-4">
                       <p className="text-xs text-slate-500">تسویه در انتظار</p>
-                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatToman(report.pendingPayoutsIrr)}</p>
+                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatUSD(report.pendingPayoutsIrr)}</p>
                     </div>
                     <div className="rounded-xl border border-slate-200 bg-white p-4">
                       <p className="text-xs text-slate-500">تسویه‌شده</p>
-                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatToman(report.settledPayoutsIrr)}</p>
+                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatUSD(report.settledPayoutsIrr)}</p>
                     </div>
                   </div>
                 )}
@@ -452,7 +452,7 @@ export function SellerPortalView({
                 {seller.status === 'approved' && (
                   <form onSubmit={handleRequestPayout} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
                     <h3 className="text-sm font-bold text-slate-900">درخواست تسویه حساب</h3>
-                    <input type="number" min={500000} value={payoutAmount} onChange={(e) => setPayoutAmount(e.target.value)} dir="ltr" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                    <input type="number" min={10} step="0.01" value={payoutAmount} onChange={(e) => setPayoutAmount(e.target.value)} dir="ltr" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                     <button type="submit" className="w-full rounded-lg bg-slate-900 py-2 text-xs font-medium text-white hover:bg-slate-800">
                       ثبت درخواست تسویه به شبا
                     </button>
@@ -468,7 +468,7 @@ export function SellerPortalView({
                       {payouts.map((p) => (
                         <div key={p.id} className="py-2.5 flex items-center justify-between gap-2">
                           <div>
-                            <p className="font-mono-num font-semibold text-slate-900">{formatToman(p.amountIrr)}</p>
+                            <p className="font-mono-num font-semibold text-slate-900">{formatUSD(p.amountIrr)}</p>
                             <p className="text-slate-500">{p.status}{p.bankReference ? ` · مرجع: ${p.bankReference}` : ''}</p>
                           </div>
                           <span className="font-mono-num text-[11px] text-slate-400">
@@ -512,7 +512,7 @@ export function SellerPortalView({
                           <option key={k} value={k}>{v}</option>
                         ))}
                       </select>
-                      <input type="number" required min={10000} value={priceIrr} onChange={(e) => setPriceIrr(e.target.value)} placeholder="قیمت به ریال" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                      <input type="number" required min={0.01} step="0.01" value={priceIrr} onChange={(e) => setPriceIrr(e.target.value)} placeholder="Price in USD" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <input type="text" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="عنوان محصول" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
@@ -566,7 +566,7 @@ export function SellerPortalView({
                         <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
                           <div>
                             <p className="font-semibold text-slate-900">{p.title}</p>
-                            <p className="font-mono-num text-slate-500">{formatToman(p.priceIrr)} · {p.status}</p>
+                            <p className="font-mono-num text-slate-500">{formatUSD(p.priceIrr)} · {p.status}</p>
                           </div>
                           <button type="button" onClick={() => loadInventory(p.id)} className="rounded-lg border border-slate-300 px-3 py-1 font-medium text-slate-800 hover:bg-slate-50">
                             مدیریت موجودی
@@ -628,7 +628,7 @@ export function SellerPortalView({
                             {row.orderItem.productTitleSnapshot} · <span className="font-mono-num">{row.orderNumber}</span>
                           </p>
                           <p className="text-slate-500">
-                            پرداخت: {row.paymentStatus} · تحویل: {row.orderItem.deliveryStatus} · سهم خالص: {formatToman(row.orderItem.sellerNetAmountIrr)}
+                            پرداخت: {row.paymentStatus} · تحویل: {row.orderItem.deliveryStatus} · سهم خالص: {formatUSD(row.orderItem.sellerNetAmountIrr)}
                           </p>
                         </div>
                         {row.paymentStatus === 'verified' && row.orderItem.deliveryStatus === 'awaiting_seller' && (
