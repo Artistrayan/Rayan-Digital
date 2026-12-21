@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Download, Trash2, X } from 'lucide-react';
-import { apiRequest, ApiClientError, formatToman, type AuthSessionState } from '../lib/api.ts';
+import { apiRequest, ApiClientError, formatUSD, type AuthSessionState } from '../lib/api.ts';
 
 interface CartItemDto {
   id: number;
@@ -185,7 +185,7 @@ export function CartDrawer({
                   <div className="space-y-1">
                     <p className="text-sm font-medium text-slate-900">{item.title}</p>
                     <p className="font-mono-num text-xs text-slate-600">
-                      {item.quantity} × {formatToman(item.priceIrr)}
+                      {item.quantity} × {formatUSD(item.priceIrr)}
                     </p>
                   </div>
                   <button
@@ -214,7 +214,7 @@ export function CartDrawer({
           <div className="border-t border-slate-100 pt-4 space-y-3">
             <div className="flex items-center justify-between text-sm font-bold text-slate-900">
               <span>مبلغ قابل پرداخت</span>
-              <span className="font-mono-num">{formatToman(totalIrr)}</span>
+              <span className="font-mono-num">{formatUSD(totalIrr)}</span>
             </div>
             <button
               type="button"
@@ -374,7 +374,7 @@ export function OrdersView({
     try {
       const payload: Record<string, unknown> = { reason: refundReason };
       if (refundItemId) payload['orderItemId'] = Number(refundItemId);
-      if (refundAmountIrr.trim()) payload['amountIrr'] = Number(refundAmountIrr);
+      if (refundAmountIrr.trim()) payload['amountIrr'] = Math.round(Number(refundAmountIrr) * 100);
       await apiRequest(`/orders/${orderId}/refund`, {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -423,7 +423,7 @@ export function OrdersView({
                     {ord.orderNumber}
                   </span>
                   <span className="font-mono-num text-sm font-semibold text-slate-900">
-                    {formatToman(ord.totalIrr)}
+                    {formatUSD(ord.totalIrr)}
                   </span>
                 </div>
                 <div className="mt-2 flex items-center gap-2 text-xs text-slate-600">
@@ -496,7 +496,7 @@ export function OrdersView({
                       <option value="">بازپرداخت کل سفارش</option>
                       {selectedOrder.items.map((item) => (
                         <option key={item.id} value={item.id}>
-                          جزئی: {item.productTitleSnapshot} ({formatToman(item.lineTotalIrr - (item.refundedAmountIrr || 0))})
+                          جزئی: {item.productTitleSnapshot} ({formatUSD(item.lineTotalIrr - (item.refundedAmountIrr || 0))})
                         </option>
                       ))}
                     </select>
@@ -506,7 +506,7 @@ export function OrdersView({
                         min={1}
                         value={refundAmountIrr}
                         onChange={(e) => setRefundAmountIrr(e.target.value)}
-                        placeholder="مبلغ بازپرداخت جزئی به ریال (اختیاری)"
+                        placeholder="مبلغ بازپرداخت جزئی به دلار (اختیاری)" step="0.01"
                         dir="ltr"
                         className="rounded-lg border border-slate-300 bg-white px-3 py-2"
                       />
@@ -535,13 +535,13 @@ export function OrdersView({
                         {item.productTitleSnapshot}
                       </span>
                       <span className="font-mono-num text-xs font-semibold text-slate-800">
-                        {formatToman(item.lineTotalIrr)}
+                        {formatUSD(item.lineTotalIrr)}
                       </span>
                     </div>
                     <p className="text-xs text-slate-500">
                       وضعیت تحویل: {item.deliveryStatus} · تعداد: {item.quantity}
                       {(item.refundedAmountIrr || 0) > 0
-                        ? ` · بازپرداخت‌شده: ${formatToman(item.refundedAmountIrr || 0)}`
+                        ? ` · بازپرداخت‌شده: ${formatUSD(item.refundedAmountIrr || 0)}`
                         : ''}
                     </p>
 
