@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import process from 'node:process';
-import { httpServerHandler } from 'cloudflare:node';
+import { handleAsNodeRequest } from 'cloudflare:node';
 import { env } from 'cloudflare:workers';
 
 // Hyperdrive supplies a pooled PostgreSQL connection string without exposing
@@ -70,4 +70,29 @@ const server = createServer((req, res) => {
 const HTTP_BRIDGE_PORT = 8787;
 server.listen(HTTP_BRIDGE_PORT);
 
-export default httpServerHandler({ port: HTTP_BRIDGE_PORT });
+export default {
+  fetch(request: Request): Promise<Response> {
+    return handleAsNodeRequest(HTTP_BRIDGE_PORT, request);
+  },
+
+  async scheduled(
+    controller: { cron: string; scheduledTime: number },
+    _env: unknown,
+    _ctx: { waitUntil(promise: Promise<unknown>): void },
+  ): Promise<void> {
+    try {
+      // Reuse the same lazily initialized API runtime and database pool.
+      await getApiApp();
+      const { expireStaleUnpaidOrders } = await import('../api/src/modules/orders/service.ts');
+      const result = await expireStaleUnpaidOrders();
+      console.log('Scheduled order expiry completed:', {
+        cron: controller.cron,
+        expiredOrders: result.expiredOrderIds.length,
+        releasedLicenseKeys: result.releasedLicenseKeysCount,
+      });
+    } catch (error) {
+      console.error('Scheduled order expiry failed:', error);
+      throw error;
+    }
+  },
+};
