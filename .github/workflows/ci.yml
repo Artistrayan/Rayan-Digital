@@ -62,8 +62,8 @@ jobs:
       - name: Apply database schema
         run: npm run db:push
 
-      - name: Apply versioned database migrations
-        run: npm run db:migrate
+      - name: Apply versioned database migrations twice to verify idempotency
+        run: npm run db:migrate && npm run db:migrate
 
       - name: Seed integration-test catalog
         run: npm run db:seed
