@@ -81,6 +81,17 @@ export function isS3Configured(): boolean {
   );
 }
 
+function assertPersistentStorageAvailable(storageDriver?: string): void {
+  if (process.env['RUNTIME_TARGET'] !== 'cloudflare-worker') return;
+  if (!isS3Configured() || (storageDriver && storageDriver !== 's3')) {
+    throw new AppError(
+      503,
+      'PERSISTENT_STORAGE_REQUIRED',
+      'ذخیره‌ساز پایدار R2 پیکربندی نشده است؛ عملیات فایل تا زمان اتصال R2 در دسترس نیست.',
+    );
+  }
+}
+
 function getS3Client(): S3Client {
   return new S3Client({
     region: appConfig.s3.region || 'auto',
@@ -143,6 +154,7 @@ export async function storePrivateAsset(params: {
   sizeBytes: number;
 }> {
   const { ext, sha256 } = validateUploadBuffer(params);
+  assertPersistentStorageAvailable();
   const storageKey = `products/${params.productId}/${crypto.randomUUID()}${ext}`;
 
   if (isS3Configured()) {
@@ -212,6 +224,7 @@ export async function readPrivateAssetForDelivery(params: {
     return { type: 'presigned_url', url };
   }
 
+  assertPersistentStorageAvailable(params.storageDriver);
   const fullPath = resolveConfinedLocalPath(params.storageKey);
   try {
     const buffer = await fs.readFile(fullPath);
@@ -239,6 +252,7 @@ export async function readRawPrivateAssetBuffer(storageDriver: string, storageKe
     }
     return Buffer.from(bytes);
   }
+  assertPersistentStorageAvailable(storageDriver);
   const fullPath = resolveConfinedLocalPath(storageKey);
   return fs.readFile(fullPath);
 }
@@ -250,6 +264,7 @@ export async function deletePrivateAssetObject(storageDriver: string, storageKey
     await client.send(new DeleteObjectCommand({ Bucket: appConfig.s3.bucket, Key: storageKey }));
     return;
   }
+  assertPersistentStorageAvailable(storageDriver);
   const fullPath = resolveConfinedLocalPath(storageKey);
   await fs.rm(fullPath, { force: true });
 }
