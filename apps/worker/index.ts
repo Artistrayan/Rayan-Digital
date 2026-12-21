@@ -64,9 +64,7 @@ const server = createServer((req, res) => {
     });
 });
 
-// Register a deterministic internal port before creating the Worker bridge.
-// Passing the Server directly makes the bridge choose an implicit port, which
-// can require random-value generation during global-scope validation.
+// Register a deterministic port as the Node HTTP bridge's routing key.
 const HTTP_BRIDGE_PORT = 8787;
 server.listen(HTTP_BRIDGE_PORT);
 
