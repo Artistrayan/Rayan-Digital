@@ -3,7 +3,8 @@ import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createApiApp } from '../apps/api/src/app.ts';
-import { db, categories, licenseKeys, orders, pool, products, sellers, users } from '../packages/database/index.ts';
+import { db, categories, licenseKeys, orderItems, orders, pool, productReviews, products, sellers, users } from '../packages/database/index.ts';
+import { assignRoleToUser } from '../apps/api/src/modules/rbac/service.ts';
 import { listPublicProducts } from '../apps/api/src/modules/products/service.ts';
 
 
@@ -21,9 +22,11 @@ let testLicenseKeyId: number | null = null;
 let testCategoryProductId: number | null = null;
 let originalProductCategoryId: number | null = null;
 let nestedCategoryIds: number[] = [];
+let testReviewId: number | null = null;
 
 describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
   afterAll(async () => {
+    if (testReviewId) await db.delete(productReviews).where(eq(productReviews.id, testReviewId));
     if (testLicenseKeyId) {
       await db.delete(licenseKeys).where(eq(licenseKeys.id, testLicenseKeyId));
     }
@@ -88,6 +91,11 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
       .get('/api/v1/admin/overview')
       .set('Authorization', `Bearer ${sessionToken}`);
     expect(adminRes.status).toBe(403);
+
+    const reviewQueueRes = await request(app)
+      .get('/api/v1/admin/reviews')
+      .set('Authorization', `Bearer ${sessionToken}`);
+    expect(reviewQueueRes.status).toBe(403);
 
     const stalePaymentsRes = await request(app)
       .get('/api/v1/payments/reconciliation/initiated')
@@ -210,6 +218,29 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
 
     const orderId = orderRes.body.data.order.id;
 
+    const reviewOrderItemId = orderRes.body.data.items[0].id;
+    const unpaidReviewAttempt = await request(app)
+      .post(`/api/v1/products/${sampleProduct.slug}/reviews`)
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .send({ rating: 5, body: 'این نظر قبل از پرداخت تأییدشده نباید پذیرفته شود.' });
+    expect(unpaidReviewAttempt.status).toBe(403);
+    await db.update(orders).set({ paymentStatus: 'verified', status: 'completed' }).where(eq(orders.id, orderId));
+    await db.update(orderItems).set({ deliveryStatus: 'buyer_confirmed' }).where(eq(orderItems.id, reviewOrderItemId));
+    const reviewRes = await request(app)
+      .post(`/api/v1/products/${sampleProduct.slug}/reviews`)
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .send({ rating: 5, title: 'خرید موفق', body: 'محصول مطابق توضیحات بود و تحویل آن بدون مشکل انجام شد.' });
+    expect(reviewRes.status).toBe(201);
+    expect(reviewRes.body.data.review.status).toBe('pending');
+    testReviewId = reviewRes.body.data.review.id;
+    const duplicateReview = await request(app)
+      .post(`/api/v1/products/${sampleProduct.slug}/reviews`)
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .send({ rating: 4, body: 'این نظر تکراری نباید ثبت شود زیرا هر آیتم فقط یک نظر دارد.' });
+    expect(duplicateReview.status).toBe(409);
+    await db.update(orders).set({ paymentStatus: 'unpaid', status: 'pending_payment' }).where(eq(orders.id, orderId));
+    await db.update(orderItems).set({ deliveryStatus: 'pending' }).where(eq(orderItems.id, reviewOrderItemId));
+
     const [reservedKey] = await db.select().from(licenseKeys)
       .where(eq(licenseKeys.id, testLicenseKeyId!)).limit(1);
     expect(reservedKey.status).toBe('reserved');
@@ -223,6 +254,20 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
     });
     expect(secondRegRes.status).toBe(201);
     secondaryUserId = secondRegRes.body.data.user.id;
+
+    if (secondaryUserId === null || createdUserId === null || testReviewId === null) {
+      throw new Error('Review moderation test prerequisites were not initialized.');
+    }
+    await assignRoleToUser(secondaryUserId, 'super_admin', createdUserId);
+    const moderationRes = await request(app)
+      .patch(`/api/v1/admin/reviews/${testReviewId}`)
+      .set('Authorization', `Bearer ${secondRegRes.body.data.sessionToken}`)
+      .send({ status: 'approved', moderationNote: 'تست تأیید مدیر' });
+    expect(moderationRes.status).toBe(200);
+    expect(moderationRes.body.data.review.status).toBe('approved');
+    const publicReviews = await request(app).get(`/api/v1/products/${sampleProduct.slug}/reviews`);
+    expect(publicReviews.status).toBe(200);
+    expect(publicReviews.body.data.reviews.some((review: { id: number }) => review.id === testReviewId)).toBe(true);
 
     const crossAccountReplay = await request(app)
       .post('/api/v1/orders')

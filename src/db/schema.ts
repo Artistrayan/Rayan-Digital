@@ -1,7 +1,8 @@
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -383,6 +384,39 @@ export const orderItems = pgTable(
   ],
 );
 
+export const productReviews = pgTable(
+  'product_reviews',
+  {
+    id: serial('id').primaryKey(),
+    productId: integer('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    orderItemId: integer('order_item_id')
+      .notNull()
+      .references(() => orderItems.id, { onDelete: 'restrict' }),
+    buyerId: integer('buyer_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    rating: integer('rating').notNull(),
+    title: text('title'),
+    body: text('body').notNull(),
+    status: text('status').notNull().default('pending'),
+    moderationNote: text('moderation_note'),
+    reviewedBy: integer('reviewed_by').references(() => users.id, { onDelete: 'set null' }),
+    reviewedAt: timestamp('reviewed_at'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (table) => [
+    check('product_reviews_rating_check', sql`${table.rating} BETWEEN 1 AND 5`),
+    check('product_reviews_status_check', sql`${table.status} IN ('pending', 'approved', 'rejected')`),
+    uniqueIndex('product_reviews_order_item_uidx').on(table.orderItemId),
+    index('product_reviews_product_status_created_idx').on(table.productId, table.status, table.createdAt),
+    index('product_reviews_status_created_idx').on(table.status, table.createdAt),
+    index('product_reviews_buyer_created_idx').on(table.buyerId, table.createdAt),
+  ],
+);
+
 export const orderStatusHistory = pgTable(
   'order_status_history',
   {
@@ -643,6 +677,8 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   }),
   sessions: many(sessions),
   orders: many(orders),
+  productReviews: many(productReviews, { relationName: 'buyerReviews' }),
+  moderatedProductReviews: many(productReviews, { relationName: 'reviewModerations' }),
 }));
 
 export const sellersRelations = relations(sellers, ({ one, many }) => ({
@@ -659,6 +695,27 @@ export const categoriesRelations = relations(categories, ({ many }) => ({
   products: many(products),
 }));
 
+export const productReviewsRelations = relations(productReviews, ({ one }) => ({
+  product: one(products, {
+    fields: [productReviews.productId],
+    references: [products.id],
+  }),
+  orderItem: one(orderItems, {
+    fields: [productReviews.orderItemId],
+    references: [orderItems.id],
+  }),
+  buyer: one(users, {
+    fields: [productReviews.buyerId],
+    references: [users.id],
+    relationName: 'buyerReviews',
+  }),
+  reviewer: one(users, {
+    fields: [productReviews.reviewedBy],
+    references: [users.id],
+    relationName: 'reviewModerations',
+  }),
+}));
+
 export const productsRelations = relations(products, ({ one, many }) => ({
   seller: one(sellers, {
     fields: [products.sellerId],
@@ -670,6 +727,7 @@ export const productsRelations = relations(products, ({ one, many }) => ({
   }),
   assets: many(productAssets),
   licenseKeys: many(licenseKeys),
+  reviews: many(productReviews),
 }));
 
 export const ordersRelations = relations(orders, ({ one, many }) => ({
@@ -696,4 +754,5 @@ export const orderItemsRelations = relations(orderItems, ({ one, many }) => ({
     references: [sellers.id],
   }),
   deliveries: many(deliveryRecords),
+  review: one(productReviews),
 }));

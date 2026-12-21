@@ -10,6 +10,7 @@ import {
   payoutRequests,
   productAssets,
   products,
+  productReviews,
   refundRequests,
   sellers,
   users,
@@ -18,6 +19,7 @@ import {
   adminRefundActionSchema,
   adminUpdateUserRoleSchema,
   disputeResolveSchema,
+  moderateProductReviewSchema,
 } from '../../../../../packages/validation/index.ts';
 import { recordAuditLog } from '../../core/audit.ts';
 import { AppError, sendSuccess } from '../../core/errors.ts';
@@ -296,6 +298,60 @@ adminRouter.post('/jobs/expire-unpaid-orders', requirePermission('admin:orders_m
   } catch (err) {
     next(err);
   }
+});
+
+adminRouter.get('/reviews', requirePermission('admin:reviews_moderate'), async (req, res, next) => {
+  try {
+    const status = typeof req.query.status === 'string' &&
+      ['pending', 'approved', 'rejected'].includes(req.query.status) ? req.query.status : 'pending';
+    const reviews = await db.select({
+      id: productReviews.id,
+      productId: productReviews.productId,
+      productTitle: products.title,
+      orderItemId: productReviews.orderItemId,
+      buyerId: productReviews.buyerId,
+      buyerName: users.fullName,
+      buyerEmail: users.email,
+      rating: productReviews.rating,
+      title: productReviews.title,
+      body: productReviews.body,
+      status: productReviews.status,
+      moderationNote: productReviews.moderationNote,
+      createdAt: productReviews.createdAt,
+    }).from(productReviews)
+      .innerJoin(products, eq(productReviews.productId, products.id))
+      .innerJoin(users, eq(productReviews.buyerId, users.id))
+      .where(eq(productReviews.status, status))
+      .orderBy(desc(productReviews.createdAt)).limit(100);
+    sendSuccess(res, { reviews });
+  } catch (err) { next(err); }
+});
+
+adminRouter.patch('/reviews/:id', requirePermission('admin:reviews_moderate'), async (req: ApiRequest, res, next) => {
+  try {
+    const reviewId = Number(req.params.id);
+    if (!Number.isInteger(reviewId) || reviewId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه نظر نامعتبر است.');
+    }
+    const parsed = moderateProductReviewSchema.parse(req.body);
+    const [updated] = await db.update(productReviews).set({
+      status: parsed.status,
+      moderationNote: parsed.moderationNote ?? null,
+      reviewedBy: req.auth!.user.id,
+      reviewedAt: new Date(),
+      updatedAt: new Date(),
+    }).where(eq(productReviews.id, reviewId)).returning();
+    if (!updated) throw new AppError(404, 'REVIEW_NOT_FOUND', 'نظر مورد نظر یافت نشد.');
+    await recordAuditLog({
+      actorUserId: req.auth!.user.id,
+      action: 'product_review.moderated',
+      targetType: 'product_review',
+      targetId: reviewId,
+      metadata: { status: parsed.status, moderationNote: parsed.moderationNote },
+      req,
+    });
+    sendSuccess(res, { review: updated });
+  } catch (err) { next(err); }
 });
 
 adminRouter.get('/assets', requirePermission('admin:products_review'), async (_req, res, next) => {

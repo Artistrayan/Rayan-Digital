@@ -20,6 +20,20 @@ export interface CategoryDto {
   attributes: CategoryAttributeDefinitionDto[];
 }
 
+interface ProductReviewDto {
+  id: number;
+  rating: number;
+  title: string | null;
+  body: string;
+  createdAt: string;
+  buyerName: string;
+}
+
+interface ProductReviewResponse {
+  reviews: ProductReviewDto[];
+  summary: { count: number; averageRating: number };
+}
+
 export interface ProductListItem {
   id: number;
   sellerId: number | null;
@@ -92,12 +106,42 @@ export function StorefrontView({
   const [activeSeller, setActiveSeller] = useState<PublicSellerShopResponse | null>(null);
   const [addingId, setAddingId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [productReviews, setProductReviews] = useState<ProductReviewDto[]>([]);
+  const [reviewSummary, setReviewSummary] = useState({ count: 0, averageRating: 0 });
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewTitle, setReviewTitle] = useState('');
+  const [reviewBody, setReviewBody] = useState('');
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [reviewNotice, setReviewNotice] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
 
   useEffect(() => {
     apiRequest<{ categories: CategoryDto[] }>('/categories')
       .then((res) => setCategories(res.categories))
       .catch(() => setCategories([]));
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!activeProduct) {
+      setProductReviews([]);
+      setReviewSummary({ count: 0, averageRating: 0 });
+      return;
+    }
+    apiRequest<ProductReviewResponse>(`/products/${encodeURIComponent(activeProduct.slug)}/reviews`)
+      .then((res) => {
+        if (!active) return;
+        setProductReviews(res.reviews);
+        setReviewSummary(res.summary);
+      })
+      .catch(() => {
+        if (active) {
+          setProductReviews([]);
+          setReviewSummary({ count: 0, averageRating: 0 });
+        }
+      });
+    return () => { active = false; };
+  }, [activeProduct]);
 
   useEffect(() => {
     let active = true;
@@ -168,6 +212,35 @@ export function StorefrontView({
       setError(err instanceof ApiClientError ? err.message : 'خطا در افزودن به سبد خرید.');
     } finally {
       setAddingId(null);
+    }
+  };
+
+  const submitProductReview = async () => {
+    if (!activeProduct) return;
+    if (!session) {
+      onRequireAuth();
+      return;
+    }
+    setReviewSubmitting(true);
+    setReviewError(null);
+    setReviewNotice(null);
+    try {
+      await apiRequest(`/products/${encodeURIComponent(activeProduct.slug)}/reviews`, {
+        method: 'POST',
+        body: JSON.stringify({
+          rating: reviewRating,
+          ...(reviewTitle.trim() ? { title: reviewTitle.trim() } : {}),
+          body: reviewBody.trim(),
+        }),
+      });
+      setReviewTitle('');
+      setReviewBody('');
+      setReviewRating(5);
+      setReviewNotice('نظر شما ثبت شد و پس از بررسی مدیر منتشر خواهد شد.');
+    } catch (err) {
+      setReviewError(err instanceof ApiClientError ? err.message : 'ثبت نظر انجام نشد.');
+    } finally {
+      setReviewSubmitting(false);
     }
   };
 
@@ -571,6 +644,54 @@ export function StorefrontView({
                   </p>
                 )}
               </div>
+
+              <section className="space-y-4 border-t border-slate-100 pt-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h4 className="text-sm font-bold text-slate-900">امتیاز و دیدگاه خریداران</h4>
+                  <div className="text-sm font-semibold text-slate-900">
+                    {reviewSummary.averageRating.toLocaleString('fa-IR', { maximumFractionDigits: 2 })} از ۵
+                    <span className="mr-2 text-xs font-normal text-slate-500">({reviewSummary.count.toLocaleString('fa-IR')} نظر تأییدشده)</span>
+                  </div>
+                </div>
+                {productReviews.length === 0 ? (
+                  <p className="text-xs text-slate-500">هنوز دیدگاه تأییدشده‌ای برای این محصول ثبت نشده است.</p>
+                ) : (
+                  <div className="max-h-64 space-y-3 overflow-y-auto">
+                    {productReviews.map((review) => (
+                      <article key={review.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-xs font-semibold text-slate-800">{review.buyerName}</span>
+                          <span className="text-xs font-bold text-amber-700">{review.rating.toLocaleString('fa-IR')} از ۵</span>
+                        </div>
+                        {review.title && <h5 className="mt-2 text-xs font-semibold text-slate-900">{review.title}</h5>}
+                        <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-slate-700">{review.body}</p>
+                        <p className="mt-2 text-[10px] text-slate-400">{new Date(review.createdAt).toLocaleDateString('fa-IR')}</p>
+                      </article>
+                    ))}
+                  </div>
+                )}
+                <div className="rounded-lg border border-slate-200 p-3">
+                  <h5 className="text-xs font-semibold text-slate-900">ثبت دیدگاه درباره این خرید</h5>
+                  <p className="mt-1 text-[11px] text-slate-500">ثبت نظر فقط برای خریدهای پرداخت‌شده و تحویل‌گرفته‌شده امکان‌پذیر است. نظر پس از تأیید مدیر نمایش داده می‌شود.</p>
+                  {!session ? (
+                    <button type="button" onClick={onRequireAuth} className="mt-3 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50">ورود برای ثبت نظر</button>
+                  ) : (
+                    <div className="mt-3 space-y-2">
+                      <label className="block text-xs text-slate-600" htmlFor="review-rating">امتیاز</label>
+                      <select id="review-rating" value={reviewRating} onChange={(e) => setReviewRating(Number(e.target.value))} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800">
+                        {[5, 4, 3, 2, 1].map((rating) => <option key={rating} value={rating}>{rating} از ۵</option>)}
+                      </select>
+                      <input value={reviewTitle} onChange={(e) => setReviewTitle(e.target.value)} maxLength={120} placeholder="عنوان دیدگاه (اختیاری)" className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs text-slate-900" />
+                      <textarea value={reviewBody} onChange={(e) => setReviewBody(e.target.value)} minLength={20} maxLength={3000} rows={3} placeholder="تجربه خرید خود را بنویسید (حداقل ۲۰ کاراکتر)" className="w-full resize-y rounded-md border border-slate-300 px-3 py-2 text-xs text-slate-900" />
+                      {reviewError && <p role="alert" className="text-xs text-red-700">{reviewError}</p>}
+                      {reviewNotice && <p role="status" className="text-xs text-emerald-700">{reviewNotice}</p>}
+                      <button type="button" disabled={reviewSubmitting || reviewBody.trim().length < 20} onClick={submitProductReview} className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50">
+                        {reviewSubmitting ? 'در حال ثبت...' : 'ارسال دیدگاه'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </section>
 
               <div className="flex items-center justify-between border-t border-slate-100 pt-4">
                 <span className="font-mono-num text-lg font-bold text-slate-900">

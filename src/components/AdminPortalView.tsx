@@ -51,7 +51,7 @@ interface LedgerReconciliationReport {
   duplicatePayments: { count: number; totalIrr: number };
 }
 
-type AdminTab = 'overview' | 'users' | 'sellers' | 'catalog' | 'orders' | 'finance' | 'security';
+type AdminTab = 'overview' | 'users' | 'sellers' | 'catalog' | 'orders' | 'finance' | 'reviews' | 'security';
 
 export function AdminPortalView({ session }: { session: AuthSessionState | null }) {
   const [tab, setTab] = useState<AdminTab>('overview');
@@ -70,6 +70,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
   const [auditLogs, setAuditLogs] = useState<Array<{ id: number; action: string; targetType: string; targetId: string; createdAt: string }>>([]);
   const [stalePayments, setStalePayments] = useState<ReconciliationTransaction[]>([]);
   const [duplicatePayments, setDuplicatePayments] = useState<DuplicatePaymentTransaction[]>([]);
+  const [reviewQueue, setReviewQueue] = useState<Array<{ id: number; productTitle: string; buyerName: string; buyerEmail: string; rating: number; title: string | null; body: string; createdAt: string }>>([]);
 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -90,6 +91,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
 
   const isAdmin = Boolean(session?.permissions.includes('admin:audit_read'));
   const canReconcilePayments = Boolean(session?.permissions.includes('admin:payments_reconcile'));
+  const canModerateReviews = Boolean(session?.permissions.includes('admin:reviews_moderate'));
 
   const loadAdminData = async () => {
     if (!isAdmin) return;
@@ -109,7 +111,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
       setCategories(cats.categories);
       if (qStat) setQueuesStatus(qStat);
 
-      const [uRes, oRes, dRes, rRes, pRes, lRes, aRes] = await Promise.all([
+      const [uRes, oRes, dRes, rRes, pRes, lRes, aRes, reviewRes] = await Promise.all([
         apiRequest<{ users: typeof users }>('/admin/users').catch(() => null),
         apiRequest<{ orders: typeof orders }>('/admin/orders').catch(() => null),
         apiRequest<{ disputes: typeof disputes }>('/admin/disputes').catch(() => null),
@@ -117,6 +119,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
         apiRequest<{ payouts: typeof payouts }>('/ledger/payouts/admin').catch(() => null),
         apiRequest<LedgerReconciliationReport>('/ledger/reconciliation').catch(() => null),
         apiRequest<{ assets: typeof assets }>('/admin/assets').catch(() => null),
+        canModerateReviews ? apiRequest<{ reviews: typeof reviewQueue }>('/admin/reviews?status=pending').catch(() => null) : Promise.resolve(null),
       ]);
       if (uRes) setUsers(uRes.users);
       if (oRes) setOrders(oRes.orders);
@@ -125,6 +128,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
       if (pRes) setPayouts(pRes.payouts);
       if (lRes) setLedgerReport(lRes);
       if (aRes) setAssets(aRes.assets);
+      if (reviewRes) setReviewQueue(reviewRes.reviews);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'خطا در دریافت اطلاعات مدیریت.');
     }
@@ -355,6 +359,21 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
     }
   };
 
+  const moderateReview = async (id: number, status: 'approved' | 'rejected') => {
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/admin/reviews/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, moderationNote: status === 'approved' ? 'تأیید مدیر' : 'رد توسط مدیر' }),
+      });
+      setNotice(status === 'approved' ? 'دیدگاه تأیید و منتشر شد.' : 'دیدگاه رد شد.');
+      await loadAdminData();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'خطا در بررسی دیدگاه.');
+    }
+  };
+
   const rescanAsset = async (assetId: number) => {
     setError(null);
     setNotice(null);
@@ -376,6 +395,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
     { id: 'catalog', label: 'محصولات و دسته‌بندی' },
     { id: 'orders', label: 'سفارش‌ها، اختلاف و بازپرداخت' },
     { id: 'finance', label: 'مالی، تسویه و تطبیق' },
+    ...(canModerateReviews ? [{ id: 'reviews' as const, label: 'نظرات و امتیازها' }] : []),
     { id: 'security', label: 'امنیت فایل و لاگ‌ها' },
   ];
 
@@ -815,6 +835,42 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
             </section>
           )}
         </div>
+      )}
+
+      {tab === 'reviews' && canModerateReviews && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">صف بررسی دیدگاه‌های خریداران</h3>
+              <p className="mt-1 text-xs text-slate-500">فقط دیدگاه‌های خریدهای پرداخت‌شده و تحویل‌گرفته‌شده در این صف قرار می‌گیرند.</p>
+            </div>
+            <span className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700">{reviewQueue.length.toLocaleString('fa-IR')} در انتظار</span>
+          </div>
+          {reviewQueue.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">دیدگاه در انتظار بررسی وجود ندارد.</div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {reviewQueue.map((review) => (
+                <article key={review.id} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900">{review.productTitle}</h4>
+                      <p className="mt-1 text-[11px] text-slate-500">{review.buyerName} · {review.buyerEmail}</p>
+                    </div>
+                    <span className="shrink-0 rounded-md bg-amber-50 px-2 py-1 text-xs font-bold text-amber-800">{review.rating.toLocaleString('fa-IR')} از ۵</span>
+                  </div>
+                  {review.title && <p className="text-xs font-semibold text-slate-800">{review.title}</p>}
+                  <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-700">{review.body}</p>
+                  <p className="text-[10px] text-slate-400">{new Date(review.createdAt).toLocaleString('fa-IR')}</p>
+                  <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+                    <button type="button" onClick={() => moderateReview(review.id, 'approved')} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-medium text-white hover:bg-slate-800">تأیید و انتشار</button>
+                    <button type="button" onClick={() => moderateReview(review.id, 'rejected')} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50">رد دیدگاه</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
       )}
 
       {tab === 'security' && (
