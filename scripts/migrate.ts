@@ -7,16 +7,28 @@ import { Pool } from 'pg';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(root, 'drizzle', 'migrations');
-const pool = new Pool({
-  host: process.env['SQL_HOST'],
-  port: Number(process.env['SQL_PORT'] || 5432),
-  user: process.env['SQL_ADMIN_USER'] || process.env['SQL_USER'],
-  password: process.env['SQL_ADMIN_PASSWORD'] || process.env['SQL_PASSWORD'],
-  database: process.env['SQL_DB_NAME'],
-  ...(process.env['SQL_SSL'] === 'true'
-    ? { ssl: { rejectUnauthorized: process.env['SQL_SSL_REJECT_UNAUTHORIZED'] !== 'false' } }
-    : {}),
-});
+const databaseUrl = process.env['SQL_DATABASE_URL'];
+if (!databaseUrl && (
+  !process.env['SQL_HOST'] ||
+  !process.env['SQL_DB_NAME'] ||
+  !(process.env['SQL_ADMIN_USER'] || process.env['SQL_USER']) ||
+  !(process.env['SQL_ADMIN_PASSWORD'] || process.env['SQL_PASSWORD'])
+)) {
+  throw new Error('Set SQL_DATABASE_URL or the complete SQL_HOST/SQL_DB_NAME/SQL_USER/SQL_PASSWORD configuration.');
+}
+
+const pool = new Pool(databaseUrl
+  ? { connectionString: databaseUrl }
+  : {
+      host: process.env['SQL_HOST'],
+      port: Number(process.env['SQL_PORT'] || 5432),
+      user: process.env['SQL_ADMIN_USER'] || process.env['SQL_USER'],
+      password: process.env['SQL_ADMIN_PASSWORD'] || process.env['SQL_PASSWORD'],
+      database: process.env['SQL_DB_NAME'],
+      ...(process.env['SQL_SSL'] === 'true'
+        ? { ssl: { rejectUnauthorized: process.env['SQL_SSL_REJECT_UNAUTHORIZED'] !== 'false' } }
+        : {}),
+    });
 
 async function migrate(): Promise<void> {
   const client = await pool.connect();
