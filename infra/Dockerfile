@@ -2,6 +2,8 @@ FROM node:24-alpine AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json ./
+# The postinstall patch is required during npm ci, so make its script available first.
+COPY scripts ./scripts
 RUN npm ci --no-audit --no-fund
 
 COPY . .
