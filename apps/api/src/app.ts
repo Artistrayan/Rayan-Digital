@@ -7,6 +7,7 @@ import { requestContextMiddleware } from './core/logger.ts';
 import { createRateLimiter } from './core/rate-limit.ts';
 import { adminRouter } from './modules/admin/routes.ts';
 import { authRouter } from './modules/auth/routes.ts';
+import { accountingRouter } from './modules/accounting/routes.ts';
 import { categoriesRouter } from './modules/categories/routes.ts';
 import { docsRouter } from './modules/docs/openapi.ts';
 import { healthRouter } from './modules/health/routes.ts';
@@ -110,6 +111,7 @@ export function createApiApp() {
   v1.use('/payments', paymentsRouter);
   v1.use('/storage', storageRouter);
   v1.use('/ledger', ledgerRouter);
+  v1.use('/ledger/accounting', accountingRouter);
   v1.use('/admin', adminRouter);
   v1.use('/', docsRouter);
 
