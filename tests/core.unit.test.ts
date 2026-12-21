@@ -41,6 +41,27 @@ function buildMinimalZipBuffer(
 }
 
 describe('Security & Cryptography Unit Tests', () => {
+  it('rejects reuse of the production session secret as the encryption key', async () => {
+    const originalNodeEnv = process.env['NODE_ENV'];
+    const originalSessionSecret = process.env['SESSION_SECRET'];
+    const originalEncryptionKey = process.env['ENCRYPTION_KEY'];
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('SESSION_SECRET', 'a'.repeat(48));
+    vi.stubEnv('ENCRYPTION_KEY', 'a'.repeat(48));
+    vi.resetModules();
+    try {
+      const { assertRuntimeConfiguration } = await import('../packages/config/index.ts');
+      expect(() => assertRuntimeConfiguration()).toThrow(/must be different independent secrets/);
+      vi.stubEnv('ENCRYPTION_KEY', 'b'.repeat(48));
+      expect(() => assertRuntimeConfiguration()).not.toThrow();
+    } finally {
+      if (originalNodeEnv === undefined) delete process.env['NODE_ENV']; else vi.stubEnv('NODE_ENV', originalNodeEnv);
+      if (originalSessionSecret === undefined) delete process.env['SESSION_SECRET']; else vi.stubEnv('SESSION_SECRET', originalSessionSecret);
+      if (originalEncryptionKey === undefined) delete process.env['ENCRYPTION_KEY']; else vi.stubEnv('ENCRYPTION_KEY', originalEncryptionKey);
+      vi.resetModules();
+    }
+  });
+
   it('requires a verified, non-empty Firebase email before account linking', () => {
     expect(hasVerifiedFirebaseEmail({ email: 'owner@example.com', email_verified: true })).toBe(true);
     expect(hasVerifiedFirebaseEmail({ email: 'owner@example.com', email_verified: false })).toBe(false);
