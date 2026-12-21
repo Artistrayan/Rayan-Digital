@@ -106,12 +106,15 @@ export default {
     // Cron jobs need the database/configuration only. Do not initialize the
     // Express HTTP app (and its body-parser/iconv-lite dependency chain).
     await ensureRuntimeEnvironment();
-    const { expireStaleUnpaidOrders } = await import('../api/src/modules/orders/service.ts');
-    const result = await expireStaleUnpaidOrders();
-    console.log('Scheduled order expiry completed:', {
-      cron: controller.cron,
-      expiredOrders: result.expiredOrderIds.length,
-      releasedLicenseKeys: result.releasedLicenseKeysCount,
+    const { withDatabaseClient } = await import('../../packages/database/index.ts');
+    await withDatabaseClient(async () => {
+      const { expireStaleUnpaidOrders } = await import('../api/src/modules/orders/service.ts');
+      const result = await expireStaleUnpaidOrders();
+      console.log('Scheduled order expiry completed:', {
+        cron: controller.cron,
+        expiredOrders: result.expiredOrderIds.length,
+        releasedLicenseKeys: result.releasedLicenseKeysCount,
+      });
     });
   },
 };
