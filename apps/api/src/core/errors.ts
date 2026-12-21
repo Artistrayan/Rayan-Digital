@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 import type { ApiErrorDetail, ApiErrorResponse } from '../../../../packages/contracts/index.ts';
+import { logStructured } from './logger.ts';
 
 export class AppError extends Error {
   public readonly statusCode: number;
@@ -87,7 +88,16 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     return;
   }
 
-  console.error('Unhandled API Error:', err);
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const safeMessage = rawMessage.replace(/postgres(?:ql)?:\/\/\S+/gi, '[REDACTED_DATABASE_URL]');
+  logStructured('error', 'api.unhandled_error', {
+    requestId,
+    method: req.method,
+    path: req.originalUrl.split('?')[0],
+    pgCode: pgCode || undefined,
+    errorName: err instanceof Error ? err.name : typeof err,
+    errorMessage: safeMessage,
+  });
   res.status(500).json({
     success: false,
     error: {

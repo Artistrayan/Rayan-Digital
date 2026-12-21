@@ -120,7 +120,11 @@ export function StorefrontView({
       .then((res) => setCategories(res.categories))
       .catch((err) => {
         setCategories([]);
-        setError(err instanceof ApiClientError ? err.message : 'خطا در دریافت دسته‌بندی‌ها.');
+        if (err instanceof ApiClientError) {
+          setError(err.requestId ? `${err.message} (کد پیگیری: ${err.requestId})` : err.message);
+        } else {
+          setError('خطا در دریافت دسته‌بندی‌ها.');
+        }
       });
   }, []);
 
@@ -169,10 +173,11 @@ export function StorefrontView({
           success: boolean;
           data?: { products: ProductListItem[] };
           meta?: { total?: number };
-          error?: { message: string };
+          error?: { message: string; requestId?: string };
         };
         if (!res.ok || !json.success || !json.data) {
-          throw new Error(json.error?.message || 'خطا در بارگذاری محصولات.');
+          const baseMessage = json.error?.message || 'خطا در بارگذاری محصولات.';
+          throw new Error(json.error?.requestId ? `${baseMessage} (کد پیگیری: ${json.error.requestId})` : baseMessage);
         }
         if (active) {
           setProducts(json.data.products);
@@ -474,7 +479,7 @@ export function StorefrontView({
               />
             ))}
           </div>
-        ) : products.length === 0 ? (
+        ) : error ? null : products.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white p-12 text-center">
             <p className="text-sm text-slate-600">
               محصولی مطابق فیلترهای انتخابی یافت نشد.

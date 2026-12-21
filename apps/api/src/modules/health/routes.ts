@@ -20,8 +20,19 @@ healthRouter.get('/', async (_req, res) => {
     await db.execute(sql`SELECT 1`);
     dbHealthy = true;
     dbLatencyMs = Date.now() - dbStart;
-  } catch {
+  } catch (err) {
     dbHealthy = false;
+    const errCode = typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code: unknown }).code)
+      : undefined;
+    console.error(JSON.stringify({
+      ts: new Date().toISOString(),
+      level: 'error',
+      service: 'rayan-digital-market-api',
+      event: 'health.postgresql_failed',
+      code: errCode,
+      errorName: err instanceof Error ? err.name : typeof err,
+    }));
   }
 
   const [redis, queues] = await Promise.all([checkRedisHealth(), getQueuesStatus()]);

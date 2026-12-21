@@ -19,13 +19,18 @@ export const createPool = (): Pool => {
   }
 
   if (!global._postgresPool) {
-    const databaseUrl = process.env['SQL_DATABASE_URL'];
+    const databaseUrl = process.env['SQL_DATABASE_URL']?.trim() || undefined;
+    const sqlHost = process.env['SQL_HOST']?.trim() || undefined;
+    const parsedPort = Number(process.env['SQL_PORT']);
+    const sqlPort = Number.isInteger(parsedPort) && parsedPort > 0 ? parsedPort : 5432;
+    const isUnixSocketHost = Boolean(!databaseUrl && sqlHost?.startsWith('/'));
+
     global._postgresPool = new Pool({
       ...(databaseUrl
         ? { connectionString: databaseUrl }
         : {
-            host: process.env['SQL_HOST'],
-            port: Number(process.env['SQL_PORT'] || 5432),
+            host: sqlHost,
+            port: sqlPort,
             user: process.env['SQL_USER'],
             password: process.env['SQL_PASSWORD'],
             database: process.env['SQL_DB_NAME'],
@@ -33,7 +38,7 @@ export const createPool = (): Pool => {
       max: 10,
       connectionTimeoutMillis: 15000,
       idleTimeoutMillis: 20000,
-      ...(process.env['SQL_SSL'] === 'true'
+      ...(process.env['SQL_SSL'] === 'true' && !isUnixSocketHost
         ? { ssl: { rejectUnauthorized: process.env['SQL_SSL_REJECT_UNAUTHORIZED'] !== 'false' } }
         : {}),
     });
@@ -53,7 +58,7 @@ const nodeDatabase: Database | undefined = pool ? drizzle(pool, { schema }) : un
 export async function withDatabaseClient<T>(operation: () => Promise<T>): Promise<T> {
   if (!isCloudflareWorker) return operation();
 
-  const connectionString = process.env['SQL_DATABASE_URL'];
+  const connectionString = process.env['SQL_DATABASE_URL']?.trim();
   if (!connectionString) {
     throw new Error('SQL_DATABASE_URL must be initialized from the Hyperdrive binding before querying.');
   }

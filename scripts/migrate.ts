@@ -7,9 +7,14 @@ import { Pool } from 'pg';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(root, 'drizzle', 'migrations');
-const databaseUrl = process.env['SQL_DATABASE_URL'];
+const databaseUrl = process.env['SQL_DATABASE_URL']?.trim() || undefined;
+const sqlHost = process.env['SQL_HOST']?.trim() || undefined;
+const parsedPort = Number(process.env['SQL_PORT']);
+const sqlPort = Number.isInteger(parsedPort) && parsedPort > 0 ? parsedPort : 5432;
+const isUnixSocketHost = Boolean(!databaseUrl && sqlHost?.startsWith('/'));
+
 if (!databaseUrl && (
-  !process.env['SQL_HOST'] ||
+  !sqlHost ||
   !process.env['SQL_DB_NAME'] ||
   !(process.env['SQL_ADMIN_USER'] || process.env['SQL_USER']) ||
   !(process.env['SQL_ADMIN_PASSWORD'] || process.env['SQL_PASSWORD'])
@@ -20,12 +25,12 @@ if (!databaseUrl && (
 const pool = new Pool(databaseUrl
   ? { connectionString: databaseUrl }
   : {
-      host: process.env['SQL_HOST'],
-      port: Number(process.env['SQL_PORT'] || 5432),
+      host: sqlHost,
+      port: sqlPort,
       user: process.env['SQL_ADMIN_USER'] || process.env['SQL_USER'],
       password: process.env['SQL_ADMIN_PASSWORD'] || process.env['SQL_PASSWORD'],
       database: process.env['SQL_DB_NAME'],
-      ...(process.env['SQL_SSL'] === 'true'
+      ...(process.env['SQL_SSL'] === 'true' && !isUnixSocketHost
         ? { ssl: { rejectUnauthorized: process.env['SQL_SSL_REJECT_UNAUTHORIZED'] !== 'false' } }
         : {}),
     });

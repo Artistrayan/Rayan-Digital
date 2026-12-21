@@ -19,17 +19,20 @@ export class ApiClientError extends Error {
   public readonly status: number;
   public readonly code: string;
   public readonly details?: Array<{ field?: string; message: string }>;
+  public readonly requestId?: string;
 
   constructor(
     status: number,
     code: string,
     message: string,
     details?: Array<{ field?: string; message: string }>,
+    requestId?: string,
   ) {
     super(message);
     this.status = status;
     this.code = code;
     this.details = details;
+    this.requestId = requestId;
   }
 }
 
@@ -60,6 +63,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
       err?.code || 'REQUEST_FAILED',
       err?.message || 'خطا در برقراری ارتباط با سرور',
       err?.details,
+      err?.requestId,
     );
   }
 
