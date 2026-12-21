@@ -21,7 +21,7 @@ export const paymentsRouter = Router();
 paymentsRouter.get(
   '/duplicate-payments',
   requireAuth,
-  requirePermission('admin:ledger_read'),
+  requirePermission('admin:payments_reconcile'),
   async (req, res, next) => {
     try {
       const requestedLimit = Number(req.query.limit ?? 50);
@@ -31,8 +31,15 @@ paymentsRouter.get(
 
       const transactions = await db
         .select({
-          transaction: paymentTransactions,
+          id: paymentTransactions.id,
+          orderId: paymentTransactions.orderId,
           orderNumber: orders.orderNumber,
+          provider: paymentTransactions.provider,
+          amountIrr: paymentTransactions.amountIrr,
+          status: paymentTransactions.status,
+          referenceId: paymentTransactions.referenceId,
+          createdAt: paymentTransactions.createdAt,
+          updatedAt: paymentTransactions.updatedAt,
           orderStatus: orders.status,
           orderPaymentStatus: orders.paymentStatus,
         })
