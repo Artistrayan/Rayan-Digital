@@ -380,3 +380,14 @@ export function validateProductAttributesAgainstSchema(
 
   return { valid: errors.length === 0, errors, sanitized };
 }
+
+export const createProductReviewSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  title: z.string().trim().min(3).max(120).optional(),
+  body: z.string().trim().min(20).max(3000),
+});
+
+export const moderateProductReviewSchema = z.object({
+  status: z.enum(['approved', 'rejected']),
+  moderationNote: z.string().trim().max(1000).optional(),
+});
