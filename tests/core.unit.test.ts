@@ -45,7 +45,9 @@ describe('Security & Cryptography Unit Tests', () => {
     const originalNodeEnv = process.env['NODE_ENV'];
     const originalSessionSecret = process.env['SESSION_SECRET'];
     const originalEncryptionKey = process.env['ENCRYPTION_KEY'];
+    const originalAppUrl = process.env['APP_URL'];
     vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('APP_URL', 'https://market.example.com');
     vi.stubEnv('SESSION_SECRET', 'a'.repeat(48));
     vi.stubEnv('ENCRYPTION_KEY', 'a'.repeat(48));
     vi.resetModules();
@@ -58,6 +60,7 @@ describe('Security & Cryptography Unit Tests', () => {
       if (originalNodeEnv === undefined) delete process.env['NODE_ENV']; else vi.stubEnv('NODE_ENV', originalNodeEnv);
       if (originalSessionSecret === undefined) delete process.env['SESSION_SECRET']; else vi.stubEnv('SESSION_SECRET', originalSessionSecret);
       if (originalEncryptionKey === undefined) delete process.env['ENCRYPTION_KEY']; else vi.stubEnv('ENCRYPTION_KEY', originalEncryptionKey);
+      if (originalAppUrl === undefined) delete process.env['APP_URL']; else vi.stubEnv('APP_URL', originalAppUrl);
       vi.resetModules();
     }
   });
