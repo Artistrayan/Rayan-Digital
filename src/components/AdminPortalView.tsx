@@ -93,6 +93,9 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
   const [attrRequired, setAttrRequired] = useState(false);
   const [attrFilterable, setAttrFilterable] = useState(false);
   const [payoutRefMap, setPayoutRefMap] = useState<Record<number, string>>({});
+  const [bootstrapStatus, setBootstrapStatus] = useState<{ claimed: boolean; configured: boolean } | null>(null);
+  const [bootstrapPasscode, setBootstrapPasscode] = useState('');
+  const [bootstrapBusy, setBootstrapBusy] = useState(false);
 
   const isAdmin = Boolean(session?.permissions.includes('admin:audit_read'));
   const canReconcilePayments = Boolean(session?.permissions.includes('admin:payments_reconcile'));
@@ -161,6 +164,12 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
   };
 
   useEffect(() => {
+    apiRequest<{ claimed: boolean; configured: boolean }>('/auth/bootstrap-admin/status')
+      .then(setBootstrapStatus)
+      .catch(() => setBootstrapStatus(null));
+  }, []);
+
+  useEffect(() => {
     loadAdminData();
   }, [isAdmin, canModerateReviews]);
 
@@ -169,9 +178,63 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
   }, [canReconcilePayments]);
 
   if (!isAdmin) {
+    const canAttemptBootstrap = Boolean(session && bootstrapStatus?.configured && !bootstrapStatus.claimed);
     return (
-      <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-600">
-        دسترسی به پنل مدیریت فقط برای نقش‌های مدیر و مدیر ارشد کل مجاز است.
+      <div className="mx-auto max-w-xl space-y-4 rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm sm:p-10">
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-900 text-2xl text-white">R</div>
+        <h2 className="text-lg font-bold text-slate-900">مرکز مدیریت رایان</h2>
+        {canAttemptBootstrap ? (
+          <form
+            className="space-y-4 text-right"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              setError(null);
+              setNotice(null);
+              setBootstrapBusy(true);
+              try {
+                await apiRequest<{ roleCode: string; permissions: string[] }>('/auth/bootstrap-admin', {
+                  method: 'POST',
+                  body: JSON.stringify({ passcode: bootstrapPasscode }),
+                });
+                setBootstrapPasscode('');
+                window.location.reload();
+              } catch (err) {
+                setError(err instanceof ApiClientError ? err.message : 'راه‌اندازی مدیر ارشد انجام نشد.');
+              } finally {
+                setBootstrapBusy(false);
+              }
+            }}
+          >
+            <p className="text-sm leading-7 text-slate-600">
+              راه‌اندازی یک‌باره مدیر ارشد فعال است. فقط حساب دارای ایمیل تأییدشده و مجاز در تنظیمات سرور می‌تواند این مرحله را تکمیل کند.
+            </p>
+            <label htmlFor="admin-bootstrap-passcode" className="block text-xs font-semibold text-slate-700">کد راه‌اندازی مدیر ارشد</label>
+            <input
+              id="admin-bootstrap-passcode"
+              type="password"
+              autoComplete="one-time-code"
+              required
+              minLength={16}
+              value={bootstrapPasscode}
+              onChange={(event) => setBootstrapPasscode(event.target.value)}
+              dir="ltr"
+              className="w-full rounded-xl border border-slate-300 px-4 py-3 text-left text-sm tracking-widest outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-200"
+              placeholder="کد تنظیم‌شده در Cloudflare"
+            />
+            <button type="submit" disabled={bootstrapBusy || bootstrapPasscode.length < 16} className="w-full rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+              {bootstrapBusy ? 'در حال ثبت امن مدیر ارشد…' : 'تکمیل راه‌اندازی مدیر ارشد'}
+            </button>
+          </form>
+        ) : (
+          <p className="text-sm leading-7 text-slate-600">
+            {bootstrapStatus?.claimed
+              ? 'مدیر ارشد کل قبلاً ثبت شده است. این حساب مجوز ورود به پنل مدیریت را ندارد.'
+              : bootstrapStatus?.configured === false
+                ? 'راه‌اندازی مدیر ارشد هنوز در تنظیمات امن سرور کامل نشده است.'
+                : 'برای ورود به پنل مدیریت، ابتدا با حساب مجاز وارد شوید.'}
+          </p>
+        )}
+        {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
       </div>
     );
   }
