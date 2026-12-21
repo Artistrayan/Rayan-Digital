@@ -1,0 +1,72 @@
+name: Bootstrap Neon Preview DB
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rayan-digital-preview-db-bootstrap
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NODE_ENV: production
+      SQL_HOST: ${{ secrets.PREVIEW_SQL_HOST }}
+      SQL_PORT: "5432"
+      SQL_DB_NAME: ${{ secrets.PREVIEW_SQL_DB_NAME }}
+      SQL_USER: ${{ secrets.PREVIEW_SQL_USER }}
+      SQL_PASSWORD: ${{ secrets.PREVIEW_SQL_PASSWORD }}
+      SQL_ADMIN_USER: ${{ secrets.PREVIEW_SQL_ADMIN_USER }}
+      SQL_ADMIN_PASSWORD: ${{ secrets.PREVIEW_SQL_ADMIN_PASSWORD }}
+      SQL_SSL: "true"
+      SQL_SSL_REJECT_UNAUTHORIZED: "true"
+      SESSION_SECRET: ${{ secrets.PREVIEW_SESSION_SECRET }}
+      ENCRYPTION_KEY: ${{ secrets.PREVIEW_ENCRYPTION_KEY }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Validate required secrets without printing their values
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in SQL_HOST SQL_DB_NAME SQL_USER SQL_PASSWORD SQL_ADMIN_USER SQL_ADMIN_PASSWORD SESSION_SECRET ENCRYPTION_KEY; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Required secret is missing: $name"
+              exit 1
+            fi
+          done
+          if [[ "${SESSION_SECRET}" == "${ENCRYPTION_KEY}" ]]; then
+            echo "::error::SESSION_SECRET and ENCRYPTION_KEY must be different."
+            exit 1
+          fi
+          if (( ${#SESSION_SECRET} < 32 || ${#ENCRYPTION_KEY} < 32 )); then
+            echo "::error::Both application secrets must contain at least 32 characters."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Synchronize baseline schema
+        run: npm run db:push
+
+      - name: Apply versioned migrations
+        run: npm run db:migrate
+
+      - name: Seed clearly labeled preview catalog
+        run: npm run db:seed
