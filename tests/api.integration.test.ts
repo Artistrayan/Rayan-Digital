@@ -92,6 +92,11 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
       .set('Authorization', `Bearer ${sessionToken}`);
     expect(adminRes.status).toBe(403);
 
+    const reviewQueueRes = await request(app)
+      .get('/api/v1/admin/reviews')
+      .set('Authorization', `Bearer ${sessionToken}`);
+    expect(reviewQueueRes.status).toBe(403);
+
     const stalePaymentsRes = await request(app)
       .get('/api/v1/payments/reconciliation/initiated')
       .set('Authorization', 'Bearer ' + sessionToken);
