@@ -7,11 +7,11 @@ type ApiApp = (req: import('node:http').IncomingMessage, res: import('node:http'
 
 const HTTP_BRIDGE_PORT = 8787;
 let apiApp: ApiApp | undefined;
-let runtimeInitialization: Promise<void> | undefined;
+let runtimeEnvironmentInitialization: Promise<void> | undefined;
+let apiInitialization: Promise<void> | undefined;
 
-// Creating the server is safe during module evaluation. Registering the server,
-// reading bindings and initializing Node-dependent application modules are
-// deliberately deferred until a Worker invocation is active.
+// The HTTP bridge is created at module scope, but application modules and
+// runtime bindings are initialized only inside an active invocation.
 const server = createServer((req, res) => {
   if (!apiApp) {
     res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' });
@@ -27,26 +27,37 @@ const server = createServer((req, res) => {
   apiApp(req, res);
 });
 
-async function ensureRuntimeReady(): Promise<void> {
-  if (!runtimeInitialization) {
-    runtimeInitialization = (async () => {
+async function ensureRuntimeEnvironment(): Promise<void> {
+  if (!runtimeEnvironmentInitialization) {
+    runtimeEnvironmentInitialization = (async () => {
       const hyperdriveConnectionString = env.HYPERDRIVE?.connectionString;
       if (!hyperdriveConnectionString) {
         throw new Error('Cloudflare Hyperdrive binding HYPERDRIVE is required.');
       }
 
-      // Populate runtime configuration before importing modules that snapshot
-      // process.env during evaluation.
       process.env['SQL_DATABASE_URL'] = hyperdriveConnectionString;
       process.env['NODE_ENV'] = 'production';
       process.env['RUNTIME_TARGET'] = 'cloudflare-worker';
 
-      const [{ createApiApp }, { assertRuntimeConfiguration }] = await Promise.all([
-        import('../api/src/app.ts'),
-        import('../../packages/config/index.ts'),
-      ]);
-
+      const { assertRuntimeConfiguration } = await import('../../packages/config/index.ts');
       assertRuntimeConfiguration();
+    })();
+  }
+
+  try {
+    await runtimeEnvironmentInitialization;
+  } catch (error) {
+    runtimeEnvironmentInitialization = undefined;
+    throw error;
+  }
+}
+
+async function ensureApiReady(): Promise<void> {
+  await ensureRuntimeEnvironment();
+
+  if (!apiInitialization) {
+    apiInitialization = (async () => {
+      const { createApiApp } = await import('../api/src/app.ts');
       apiApp = createApiApp();
 
       if (!server.listening) {
@@ -56,10 +67,9 @@ async function ensureRuntimeReady(): Promise<void> {
   }
 
   try {
-    await runtimeInitialization;
+    await apiInitialization;
   } catch (error) {
-    // A later invocation can retry after a transient startup/configuration error.
-    runtimeInitialization = undefined;
+    apiInitialization = undefined;
     apiApp = undefined;
     throw error;
   }
@@ -67,7 +77,7 @@ async function ensureRuntimeReady(): Promise<void> {
 
 async function handleRequest(request: Request): Promise<Response> {
   try {
-    await ensureRuntimeReady();
+    await ensureApiReady();
     return await handleAsNodeRequest(HTTP_BRIDGE_PORT, request);
   } catch (error) {
     console.error('API application initialization failed:', error);
@@ -93,7 +103,9 @@ export default {
     _workerEnv: unknown,
     _ctx: { waitUntil(promise: Promise<unknown>): void },
   ): Promise<void> {
-    await ensureRuntimeReady();
+    // Cron jobs need the database/configuration only. Do not initialize the
+    // Express HTTP app (and its body-parser/iconv-lite dependency chain).
+    await ensureRuntimeEnvironment();
     const { expireStaleUnpaidOrders } = await import('../api/src/modules/orders/service.ts');
     const result = await expireStaleUnpaidOrders();
     console.log('Scheduled order expiry completed:', {
