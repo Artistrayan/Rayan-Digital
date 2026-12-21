@@ -13,17 +13,55 @@ process.env['SQL_DATABASE_URL'] = env.HYPERDRIVE.connectionString;
 process.env['NODE_ENV'] = 'production';
 process.env['RUNTIME_TARGET'] = 'cloudflare-worker';
 
-// Load the existing Express API only after the runtime bindings are available,
-// because the application configuration and PostgreSQL pool are initialized
-// during module evaluation.
-const [{ createApiApp }, { assertRuntimeConfiguration }] = await Promise.all([
-  import('../api/src/app.ts'),
-  import('../../packages/config/index.ts'),
-]);
+// Express routers, the PostgreSQL driver and several Node libraries perform
+// initialization work (including timers and cryptographic randomness). Workers
+// prohibit those operations during module evaluation, so load the API lazily
+// from the first request handler and reuse the initialized app thereafter.
+type ApiApp = (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void;
 
-assertRuntimeConfiguration();
+let apiAppPromise: Promise<ApiApp> | undefined;
 
-const server = createServer(createApiApp());
+async function getApiApp(): Promise<ApiApp> {
+  if (!apiAppPromise) {
+    apiAppPromise = (async () => {
+      const [{ createApiApp }, { assertRuntimeConfiguration }] = await Promise.all([
+        import('../api/src/app.ts'),
+        import('../../packages/config/index.ts'),
+      ]);
 
-// Cloudflare's Node HTTP bridge adapts the existing Express server to Workers.
+      assertRuntimeConfiguration();
+      return createApiApp() as ApiApp;
+    })();
+  }
+
+  try {
+    return await apiAppPromise;
+  } catch (error) {
+    // Permit a later request to retry initialization after a transient failure.
+    apiAppPromise = undefined;
+    throw error;
+  }
+}
+
+// Keep only the Node HTTP bridge at module scope. All application and database
+// initialization happens inside the request handler, where Workers permit it.
+const server = createServer((req, res) => {
+  void getApiApp()
+    .then((app) => app(req, res))
+    .catch((error: unknown) => {
+      console.error('API application initialization failed:', error);
+      if (!res.headersSent) {
+        res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' });
+      }
+      if (!res.writableEnded) {
+        res.end(JSON.stringify({
+          error: {
+            code: 'SERVICE_INITIALIZING',
+            message: 'سرویس موقتاً در دسترس نیست. دوباره تلاش کنید.',
+          },
+        }));
+      }
+    });
+});
+
 export default httpServerHandler(server);
