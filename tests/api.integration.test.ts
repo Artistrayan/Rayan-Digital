@@ -92,6 +92,12 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
       .set('Authorization', 'Bearer ' + sessionToken);
     expect(duplicatePaymentsRes.status).toBe(403);
 
+    const duplicateReviewRes = await request(app)
+      .patch('/api/v1/payments/duplicate-payments/1/review')
+      .set('Authorization', 'Bearer ' + sessionToken)
+      .send({ status: 'in_review', reviewNote: 'بررسی تست دسترسی' });
+    expect(duplicateReviewRes.status).toBe(403);
+
     // RBAC check: customer must receive 403 when creating category
     const catRes = await request(app)
       .post('/api/v1/categories')

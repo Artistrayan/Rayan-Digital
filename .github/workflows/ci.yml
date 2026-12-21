@@ -9,7 +9,7 @@ concurrency:
 
 on:
   push:
-    branches: [main, master, 'security/**']
+    branches: [main, master, 'security/**', 'finance/**']
   pull_request:
     branches: [main, master]
   workflow_dispatch:
