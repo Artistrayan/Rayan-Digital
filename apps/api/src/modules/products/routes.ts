@@ -1,16 +1,21 @@
 import { Router } from 'express';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   categories,
   db,
   licenseKeys,
   productAssets,
+  productReviews,
+  orderItems,
+  orders,
+  users,
   products,
   sellers,
 } from '../../../../../packages/database/index.ts';
 import {
   addLicenseKeysSchema,
+  createProductReviewSchema,
   adminReviewProductSchema,
   createProductSchema,
   updateProductSchema,
@@ -115,6 +120,95 @@ productsRouter.get('/mine', requireAuth, async (req: ApiRequest, res, next) => {
   }
 });
 
+productsRouter.get('/:slug/reviews', async (req, res, next) => {
+  try {
+    const [product] = await db.select({ id: products.id, status: products.status })
+      .from(products).where(eq(products.slug, req.params.slug)).limit(1);
+    if (!product || product.status !== 'approved') {
+      throw new AppError(404, 'PRODUCT_NOT_FOUND', 'محصول مورد نظر یافت نشد.');
+    }
+    const page = Math.max(1, Math.min(100000, Number(req.query.page) || 1));
+    const pageSize = Math.max(1, Math.min(50, Number(req.query.pageSize) || 20));
+    const [summary] = await db.select({
+      count: sql<string>`count(*)`,
+      average: sql<string>`COALESCE(AVG(${productReviews.rating}), 0)`,
+    }).from(productReviews).where(and(
+      eq(productReviews.productId, product.id),
+      eq(productReviews.status, 'approved'),
+    ));
+    const rows = await db.select({
+      id: productReviews.id,
+      rating: productReviews.rating,
+      title: productReviews.title,
+      body: productReviews.body,
+      createdAt: productReviews.createdAt,
+      buyerName: users.fullName,
+    }).from(productReviews)
+      .innerJoin(users, eq(productReviews.buyerId, users.id))
+      .where(and(eq(productReviews.productId, product.id), eq(productReviews.status, 'approved')))
+      .orderBy(desc(productReviews.createdAt))
+      .limit(pageSize).offset((page - 1) * pageSize);
+    sendSuccess(res, { reviews: rows, summary: {
+      count: Number(summary?.count || 0),
+      averageRating: Number(Number(summary?.average || 0).toFixed(2)),
+    } }, 200, { page, pageSize, total: Number(summary?.count || 0) });
+  } catch (err) { next(err); }
+});
+
+productsRouter.post('/:slug/reviews', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const parsed = createProductReviewSchema.parse(req.body);
+    const [product] = await db.select({ id: products.id, status: products.status })
+      .from(products).where(eq(products.slug, req.params.slug)).limit(1);
+    if (!product || product.status !== 'approved') {
+      throw new AppError(404, 'PRODUCT_NOT_FOUND', 'محصول مورد نظر یافت نشد.');
+    }
+    const [eligible] = await db.select({
+      itemId: orderItems.id,
+    }).from(orderItems)
+      .innerJoin(orders, eq(orderItems.orderId, orders.id))
+      .where(and(
+        eq(orderItems.productId, product.id),
+        eq(orders.buyerId, req.auth!.user.id),
+        eq(orders.paymentStatus, 'verified'),
+        inArray(orderItems.deliveryStatus, ['buyer_confirmed', 'auto_delivered']),
+      ))
+      .orderBy(desc(orderItems.createdAt))
+      .limit(1);
+    if (!eligible) {
+      throw new AppError(403, 'PURCHASE_NOT_ELIGIBLE', 'ثبت نظر فقط پس از پرداخت تأییدشده و دریافت محصول امکان‌پذیر است.');
+    }
+    const [existing] = await db.select({ id: productReviews.id })
+      .from(productReviews).where(eq(productReviews.orderItemId, eligible.itemId)).limit(1);
+    if (existing) {
+      throw new AppError(409, 'REVIEW_ALREADY_EXISTS', 'برای این خرید قبلاً نظر ثبت شده است.');
+    }
+    const [review] = await db.insert(productReviews).values({
+      productId: product.id,
+      orderItemId: eligible.itemId,
+      buyerId: req.auth!.user.id,
+      rating: parsed.rating,
+      title: parsed.title ?? null,
+      body: parsed.body,
+      status: 'pending',
+    }).returning({
+      id: productReviews.id,
+      rating: productReviews.rating,
+      title: productReviews.title,
+      body: productReviews.body,
+      status: productReviews.status,
+      createdAt: productReviews.createdAt,
+    });
+    sendSuccess(res, { review }, 201);
+  } catch (err) {
+    if ((err as { code?: string })?.code === '23505') {
+      next(new AppError(409, 'REVIEW_ALREADY_EXISTS', 'برای این خرید قبلاً نظر ثبت شده است.'));
+      return;
+    }
+    next(err);
+  }
+});
+
 productsRouter.get('/:slug', authenticateOptional, async (req: ApiRequest, res, next) => {
   try {
     const [row] = await db
@@ -182,11 +276,21 @@ productsRouter.get('/:slug', authenticateOptional, async (req: ApiRequest, res, 
       .from(licenseKeys)
       .where(eq(licenseKeys.productId, row.id));
 
+    const [reviewSummary] = await db.select({
+      count: sql<string>`count(*)`,
+      average: sql<string>`COALESCE(AVG(${productReviews.rating}), 0)`,
+    }).from(productReviews).where(and(
+      eq(productReviews.productId, row.id),
+      eq(productReviews.status, 'approved'),
+    ));
+
     sendSuccess(res, {
       product: {
         ...row,
         assetCount: assets.length,
         hasLicenseKeyInventory: availableKeys.length > 0,
+        reviewCount: Number(reviewSummary?.count || 0),
+        averageRating: Number(Number(reviewSummary?.average || 0).toFixed(2)),
       },
     });
   } catch (err) {
