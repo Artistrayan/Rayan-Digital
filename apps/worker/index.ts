@@ -3,94 +3,103 @@ import process from 'node:process';
 import { handleAsNodeRequest } from 'cloudflare:node';
 import { env } from 'cloudflare:workers';
 
-// Hyperdrive supplies a pooled PostgreSQL connection string without exposing
-// database credentials in source control or a client-side bundle.
-if (!env.HYPERDRIVE?.connectionString) {
-  throw new Error('Cloudflare Hyperdrive binding HYPERDRIVE is required.');
-}
-
-process.env['SQL_DATABASE_URL'] = env.HYPERDRIVE.connectionString;
-process.env['NODE_ENV'] = 'production';
-process.env['RUNTIME_TARGET'] = 'cloudflare-worker';
-
-// Express routers, the PostgreSQL driver and several Node libraries perform
-// initialization work (including timers and cryptographic randomness). Workers
-// prohibit those operations during module evaluation, so load the API lazily
-// from the first request handler and reuse the initialized app thereafter.
 type ApiApp = (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void;
 
-let apiAppPromise: Promise<ApiApp> | undefined;
+const HTTP_BRIDGE_PORT = 8787;
+let apiApp: ApiApp | undefined;
+let runtimeInitialization: Promise<void> | undefined;
 
-async function getApiApp(): Promise<ApiApp> {
-  if (!apiAppPromise) {
-    apiAppPromise = (async () => {
+// Creating the server is safe during module evaluation. Registering the server,
+// reading bindings and initializing Node-dependent application modules are
+// deliberately deferred until a Worker invocation is active.
+const server = createServer((req, res) => {
+  if (!apiApp) {
+    res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({
+      error: {
+        code: 'SERVICE_INITIALIZING',
+        message: 'سرویس موقتاً در دسترس نیست. دوباره تلاش کنید.',
+      },
+    }));
+    return;
+  }
+
+  apiApp(req, res);
+});
+
+async function ensureRuntimeReady(): Promise<void> {
+  if (!runtimeInitialization) {
+    runtimeInitialization = (async () => {
+      const hyperdriveConnectionString = env.HYPERDRIVE?.connectionString;
+      if (!hyperdriveConnectionString) {
+        throw new Error('Cloudflare Hyperdrive binding HYPERDRIVE is required.');
+      }
+
+      // Populate runtime configuration before importing modules that snapshot
+      // process.env during evaluation.
+      process.env['SQL_DATABASE_URL'] = hyperdriveConnectionString;
+      process.env['NODE_ENV'] = 'production';
+      process.env['RUNTIME_TARGET'] = 'cloudflare-worker';
+
       const [{ createApiApp }, { assertRuntimeConfiguration }] = await Promise.all([
         import('../api/src/app.ts'),
         import('../../packages/config/index.ts'),
       ]);
 
       assertRuntimeConfiguration();
-      return createApiApp() as ApiApp;
+      apiApp = createApiApp();
+
+      if (!server.listening) {
+        server.listen(HTTP_BRIDGE_PORT);
+      }
     })();
   }
 
   try {
-    return await apiAppPromise;
+    await runtimeInitialization;
   } catch (error) {
-    // Permit a later request to retry initialization after a transient failure.
-    apiAppPromise = undefined;
+    // A later invocation can retry after a transient startup/configuration error.
+    runtimeInitialization = undefined;
+    apiApp = undefined;
     throw error;
   }
 }
 
-// Keep only the Node HTTP bridge at module scope. All application and database
-// initialization happens inside the request handler, where Workers permit it.
-const server = createServer((req, res) => {
-  void getApiApp()
-    .then((app) => app(req, res))
-    .catch((error: unknown) => {
-      console.error('API application initialization failed:', error);
-      if (!res.headersSent) {
-        res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' });
-      }
-      if (!res.writableEnded) {
-        res.end(JSON.stringify({
-          error: {
-            code: 'SERVICE_INITIALIZING',
-            message: 'سرویس موقتاً در دسترس نیست. دوباره تلاش کنید.',
-          },
-        }));
-      }
-    });
-});
-
-// Register a deterministic port as the Node HTTP bridge's routing key.
-const HTTP_BRIDGE_PORT = 8787;
-server.listen(HTTP_BRIDGE_PORT);
+async function handleRequest(request: Request): Promise<Response> {
+  try {
+    await ensureRuntimeReady();
+    return await handleAsNodeRequest(HTTP_BRIDGE_PORT, request);
+  } catch (error) {
+    console.error('API application initialization failed:', error);
+    return Response.json(
+      {
+        error: {
+          code: 'SERVICE_INITIALIZING',
+          message: 'سرویس موقتاً در دسترس نیست. دوباره تلاش کنید.',
+        },
+      },
+      { status: 503 },
+    );
+  }
+}
 
 export default {
   fetch(request: Request): Promise<Response> {
-    return handleAsNodeRequest(HTTP_BRIDGE_PORT, request);
+    return handleRequest(request);
   },
 
   async scheduled(
     controller: { cron: string; scheduledTime: number },
-    _env: unknown,
+    _workerEnv: unknown,
     _ctx: { waitUntil(promise: Promise<unknown>): void },
   ): Promise<void> {
-    try {
-      // Reuse the same lazily initialized API runtime and database pool.
-      await getApiApp();
-      const { expireStaleUnpaidOrders } = await import('../api/src/modules/orders/service.ts');
-      const result = await expireStaleUnpaidOrders();
-      console.log('Scheduled order expiry completed:', {
-        cron: controller.cron,
-        expiredOrders: result.expiredOrderIds.length,
-        releasedLicenseKeys: result.releasedLicenseKeysCount,
-      });
-    } catch (error) {
-      console.error('Scheduled order expiry failed:', error);
-      throw error;
-    }
+    await ensureRuntimeReady();
+    const { expireStaleUnpaidOrders } = await import('../api/src/modules/orders/service.ts');
+    const result = await expireStaleUnpaidOrders();
+    console.log('Scheduled order expiry completed:', {
+      cron: controller.cron,
+      expiredOrders: result.expiredOrderIds.length,
+      releasedLicenseKeys: result.releasedLicenseKeysCount,
+    });
   },
 };
