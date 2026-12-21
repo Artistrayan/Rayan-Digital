@@ -7,7 +7,7 @@ import {
   type DeliveryType,
   type ProductType,
 } from '../../packages/contracts/index.ts';
-import { apiRequest, ApiClientError, formatToman, type AuthSessionState } from '../lib/api.ts';
+import { apiRequest, ApiClientError, formatUSD, type AuthSessionState } from '../lib/api.ts';
 
 export interface CategoryDto {
   id: number;
@@ -541,11 +541,11 @@ export function StorefrontView({
                   <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3.5">
                     <div>
                       <span className="font-mono-num text-sm font-bold text-slate-900">
-                        {formatToman(product.priceIrr)}
+                        {formatUSD(product.priceIrr)}
                       </span>
                       {product.compareAtPriceIrr && (
                         <span className="font-mono-num mr-2 text-xs text-slate-400 line-through">
-                          {formatToman(product.compareAtPriceIrr)}
+                          {formatUSD(product.compareAtPriceIrr)}
                         </span>
                       )}
                     </div>
@@ -718,7 +718,7 @@ export function StorefrontView({
 
               <div className="flex items-center justify-between border-t border-slate-100 pt-4">
                 <span className="font-mono-num text-lg font-bold text-slate-900">
-                  {formatToman(activeProduct.priceIrr)}
+                  {formatUSD(activeProduct.priceIrr)}
                 </span>
                 <button
                   type="button"
@@ -769,7 +769,7 @@ export function StorefrontView({
                       <p className="text-slate-500">{DELIVERY_TYPE_LABELS_FA[p.deliveryType]}</p>
                     </div>
                     <span className="font-mono-num font-bold text-slate-900">
-                      {formatToman(p.priceIrr)}
+                      {formatUSD(p.priceIrr)}
                     </span>
                   </div>
                 ))}
