@@ -28,6 +28,7 @@ export const PERMISSION_CODES = [
   'admin:audit_read',
   'admin:rbac_manage',
   'admin:ledger_read',
+  'admin:fx_rates_manage',
   'admin:payments_reconcile',
 ] as const;
 export type PermissionCode = (typeof PERMISSION_CODES)[number];
@@ -84,6 +85,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<RoleCode, readonly PermissionCode[
     'admin:disputes_resolve',
     'admin:audit_read',
     'admin:ledger_read',
+    'admin:fx_rates_manage',
     'admin:payments_reconcile',
   ],
   super_admin: [...PERMISSION_CODES],
