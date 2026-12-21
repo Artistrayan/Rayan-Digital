@@ -1,5 +1,6 @@
 import { relations, sql } from 'drizzle-orm';
 import {
+  AnyPgColumn,
   bigint,
   boolean,
   check,
