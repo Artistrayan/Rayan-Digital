@@ -88,4 +88,15 @@ export function assertRuntimeConfiguration(): void {
   if (sessionSecret === encryptionKey) {
     throw new Error('SESSION_SECRET and ENCRYPTION_KEY must be different independent secrets in production.');
   }
+
+  const configuredAppUrl = process.env['APP_URL'] || '';
+  let parsedAppUrl: URL;
+  try {
+    parsedAppUrl = new URL(configuredAppUrl);
+  } catch {
+    throw new Error('APP_URL must be set to the public HTTPS URL of the deployed application in production.');
+  }
+  if (parsedAppUrl.protocol !== 'https:' || parsedAppUrl.hostname === 'localhost') {
+    throw new Error('APP_URL must use HTTPS and must not point to localhost in production.');
+  }
 }
