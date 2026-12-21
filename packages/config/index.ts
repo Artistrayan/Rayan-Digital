@@ -85,4 +85,7 @@ export function assertRuntimeConfiguration(): void {
   if (encryptionKey.length < 32) {
     throw new Error('ENCRYPTION_KEY must contain at least 32 characters in production.');
   }
+  if (sessionSecret === encryptionKey) {
+    throw new Error('SESSION_SECRET and ENCRYPTION_KEY must be different independent secrets in production.');
+  }
 }
