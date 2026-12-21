@@ -11,7 +11,7 @@ import {
   roles,
   userRoles,
 } from '../../../../../packages/database/index.ts';
-import { adminAuth } from '../../../../../src/lib/firebase-admin.ts';
+import { verifyFirebaseIdToken } from '../../../../../src/lib/firebase-admin.ts';
 import { recordAuditLog } from '../../core/audit.ts';
 import { generateOpaqueToken, hashPassword, sha256Hex, verifyPassword } from '../../core/crypto.ts';
 import { AppError } from '../../core/errors.ts';
@@ -204,7 +204,7 @@ export async function exchangeFirebaseToken(idToken: string, req: Request) {
   await ensureRbacSeeded();
   let decoded;
   try {
-    decoded = await adminAuth.verifyIdToken(idToken);
+    decoded = await verifyFirebaseIdToken(idToken);
   } catch {
     throw new AppError(401, 'INVALID_FIREBASE_TOKEN', 'توکن احراز هویت گوگل/فایربیس معتبر نیست.');
   }
