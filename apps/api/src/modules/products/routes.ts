@@ -142,7 +142,7 @@ productsRouter.get('/:slug/reviews', async (req, res, next) => {
       title: productReviews.title,
       body: productReviews.body,
       createdAt: productReviews.createdAt,
-      buyerName: users.fullName,
+      buyerName: sql<string>`split_part(${users.fullName}, ' ', 1)`,
     }).from(productReviews)
       .innerJoin(users, eq(productReviews.buyerId, users.id))
       .where(and(eq(productReviews.productId, product.id), eq(productReviews.status, 'approved')))
