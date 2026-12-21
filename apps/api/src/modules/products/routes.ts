@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   categories,
@@ -167,21 +167,31 @@ productsRouter.post('/:slug/reviews', requireAuth, async (req: ApiRequest, res, 
       itemId: orderItems.id,
     }).from(orderItems)
       .innerJoin(orders, eq(orderItems.orderId, orders.id))
+      .leftJoin(productReviews, eq(productReviews.orderItemId, orderItems.id))
       .where(and(
         eq(orderItems.productId, product.id),
         eq(orders.buyerId, req.auth!.user.id),
         eq(orders.paymentStatus, 'verified'),
         inArray(orderItems.deliveryStatus, ['buyer_confirmed', 'auto_delivered']),
+        isNull(productReviews.id),
       ))
       .orderBy(desc(orderItems.createdAt))
       .limit(1);
     if (!eligible) {
+      const [priorPurchase] = await db.select({ itemId: orderItems.id })
+        .from(orderItems)
+        .innerJoin(orders, eq(orderItems.orderId, orders.id))
+        .where(and(
+          eq(orderItems.productId, product.id),
+          eq(orders.buyerId, req.auth!.user.id),
+          eq(orders.paymentStatus, 'verified'),
+          inArray(orderItems.deliveryStatus, ['buyer_confirmed', 'auto_delivered']),
+        ))
+        .limit(1);
+      if (priorPurchase) {
+        throw new AppError(409, 'REVIEW_ALREADY_EXISTS', 'برای تمام خریدهای واجد شرایط این محصول قبلاً نظر ثبت شده است.');
+      }
       throw new AppError(403, 'PURCHASE_NOT_ELIGIBLE', 'ثبت نظر فقط پس از پرداخت تأییدشده و دریافت محصول امکان‌پذیر است.');
-    }
-    const [existing] = await db.select({ id: productReviews.id })
-      .from(productReviews).where(eq(productReviews.orderItemId, eligible.itemId)).limit(1);
-    if (existing) {
-      throw new AppError(409, 'REVIEW_ALREADY_EXISTS', 'برای این خرید قبلاً نظر ثبت شده است.');
     }
     const [review] = await db.insert(productReviews).values({
       productId: product.id,
