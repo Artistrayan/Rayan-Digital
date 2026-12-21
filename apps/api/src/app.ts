@@ -1,6 +1,7 @@
 import cookieParser from 'cookie-parser';
 import express from 'express';
 import { appConfig } from '../../../packages/config/index.ts';
+import { withDatabaseClient } from '../../../packages/database/index.ts';
 import { AppError, errorHandler } from './core/errors.ts';
 import { requestContextMiddleware } from './core/logger.ts';
 import { createRateLimiter } from './core/rate-limit.ts';
@@ -36,6 +37,30 @@ export function createApiApp() {
   const allowedOrigins = buildAllowedOriginSet();
 
   app.use(requestContextMiddleware);
+
+  // Hyperdrive manages pooling outside the Worker. Keep each PostgreSQL
+  // Client scoped to this HTTP request and close it when the response ends.
+  app.use((req, res, next) => {
+    if (process.env['RUNTIME_TARGET'] !== 'cloudflare-worker') {
+      next();
+      return;
+    }
+
+    void withDatabaseClient(
+      () => new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+
+        res.once('finish', finish);
+        res.once('close', finish);
+        next();
+      }),
+    ).catch(next);
+  });
 
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
