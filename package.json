@@ -13,7 +13,8 @@
     "test": "vitest run",
     "db:push": "drizzle-kit push --config=src/db/drizzle.config.ts",
     "db:generate": "drizzle-kit generate --config=src/db/drizzle.config.ts",
-    "db:seed": "tsx packages/database/seed.ts"
+    "db:seed": "tsx packages/database/seed.ts",
+    "db:migrate": "tsx scripts/migrate.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1193.0",
