@@ -15,14 +15,15 @@ This deployment target runs the existing Express API through Cloudflare's Node H
 
 1. Create a Workers project in the Cloudflare dashboard and connect the GitHub repository `Artistrayan/Rayan-Digital`, branch `main`.
 2. Create a Hyperdrive configuration pointing to the existing Neon PostgreSQL database. Use the pooled connection string from Neon; do not commit it.
-3. Replace `REPLACE_WITH_CLOUDFLARE_HYPERDRIVE_ID` in `wrangler.jsonc` with the Hyperdrive ID created in the dashboard.
+3. Confirm the `HYPERDRIVE` binding in `wrangler.jsonc` points to the Hyperdrive configuration connected to the intended Neon project.
 4. Create an R2 bucket for private product assets and configure its S3 API credentials as Worker secrets/variables:
-   - `S3_ENDPOINT`
+   - `S3_ENDPOINT` (required; use the account-specific R2 S3 API endpoint)
    - `S3_REGION=auto`
    - `S3_BUCKET`
    - `S3_ACCESS_KEY_ID`
    - `S3_SECRET_ACCESS_KEY`
-5. Configure these production secrets in the Worker dashboard:
+5. Configure these production variables/secrets in the Worker dashboard:
+   - `APP_URL` (required; the exact public `https://` workers.dev or custom-domain URL)
    - `SESSION_SECRET` (at least 32 characters)
    - `ENCRYPTION_KEY` (at least 32 characters and different from SESSION_SECRET)
 6. Configure `APP_URL` to the deployed `workers.dev` URL and set `PLATFORM_ADMIN_EMAIL` and `ADMIN_BOOTSTRAP_PASSCODE` only when performing the controlled first-admin bootstrap.
@@ -40,11 +41,12 @@ The GitHub deployment must not run until the Hyperdrive ID and required secrets 
 
 The Workers entrypoint is infrastructure scaffolding, not proof of a completed deployment. Before enabling public commerce, validate:
 
-- Worker startup and API health endpoint.
+- Worker startup and API health endpoint, including a real request after production secrets are configured.
+- Scheduled unpaid-order expiry through the five-minute Cron Trigger.
 - PostgreSQL connectivity and schema migration against the Neon database.
 - Session creation, cookie persistence, CSRF protection and login/logout.
 - R2 upload, private object retrieval, signed download URLs and deletion.
-- Every queue-backed workflow after its Cloudflare Queues migration.
+- Every queue-backed workflow after its Cloudflare Queues migration; the legacy BullMQ workers do not run in this Worker.
 - Rate limiting across isolates (the current in-memory fallback is not a distributed production limiter).
 - Real payment-provider callbacks and idempotent verification.
 - Email verification and password-reset delivery.
