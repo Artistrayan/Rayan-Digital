@@ -74,6 +74,9 @@ jobs:
       - name: Production frontend build
         run: npm run build
 
+      - name: Validate Cloudflare Worker bundle and configuration
+        run: npx --yes wrangler@4.176.0 deploy --dry-run
+
       - name: Validate Docker Compose configuration
         env:
           APP_URL: https://example.test
