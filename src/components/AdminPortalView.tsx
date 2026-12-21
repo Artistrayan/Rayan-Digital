@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ROLE_CODES, type RoleCode } from '../../packages/contracts/index.ts';
-import { apiRequest, ApiClientError, formatToman, type AuthSessionState } from '../lib/api.ts';
+import { apiRequest, ApiClientError, formatUSD, type AuthSessionState } from '../lib/api.ts';
 
 interface ReconciliationTransaction {
   id: number;
@@ -522,15 +522,15 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <p className="text-xs text-slate-500">فروش ناخالص تأییدشده</p>
-              <p className="font-mono-num mt-1 text-lg font-bold text-slate-900">{formatToman(metrics.grossSalesIrr || 0)}</p>
+              <p className="font-mono-num mt-1 text-lg font-bold text-slate-900">{formatUSD(metrics.grossSalesIrr || 0)}</p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <p className="text-xs text-slate-500">کمیسیون و فروش پلتفرم</p>
-              <p className="font-mono-num mt-1 text-lg font-bold text-slate-900">{formatToman(metrics.platformCommissionIrr || 0)}</p>
+              <p className="font-mono-num mt-1 text-lg font-bold text-slate-900">{formatUSD(metrics.platformCommissionIrr || 0)}</p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <p className="text-xs text-slate-500">مجموع بازپرداخت‌ها</p>
-              <p className="font-mono-num mt-1 text-lg font-bold text-slate-900">{formatToman(metrics.refundedIrr || 0)}</p>
+              <p className="font-mono-num mt-1 text-lg font-bold text-slate-900">{formatUSD(metrics.refundedIrr || 0)}</p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <p className="text-xs text-slate-500">کاربران / فروشندگان</p>
@@ -650,7 +650,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
                 <div key={p.id} className="flex items-center justify-between gap-2 py-2.5 text-xs">
                   <div>
                     <p className="font-semibold text-slate-900">{p.title}</p>
-                    <p className="font-mono-num text-slate-500">{formatToman(p.priceIrr)} · {p.status}</p>
+                    <p className="font-mono-num text-slate-500">{formatUSD(p.priceIrr)} · {p.status}</p>
                   </div>
                   <div className="flex gap-1.5">
                     <button type="button" onClick={() => reviewProduct(p.id, 'approved')} className="rounded bg-slate-900 px-2.5 py-1 text-white">تأیید</button>
@@ -743,7 +743,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
                   {refunds.map((r) => (
                     <div key={r.id} className="py-3 space-y-2">
                       <p className="font-semibold text-slate-900">
-                        سفارش #{r.orderId} · {r.refundType === 'partial_item' ? 'جزئی' : 'کامل'} · {formatToman(r.amountIrr)} · {r.status}
+                        سفارش #{r.orderId} · {r.refundType === 'partial_item' ? 'جزئی' : 'کامل'} · {formatUSD(r.amountIrr)} · {r.status}
                       </p>
                       <p className="text-slate-600">{r.reason}</p>
                       {r.status === 'pending' && (
@@ -769,7 +769,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
                 <div>
                   <h3 className="text-base font-bold text-slate-900">گزارش تطبیق دفتر کل مالی</h3>
                   <p className="text-xs text-slate-500">
-                    وضعیت تراز: {ledgerReport.healthy ? 'کاملاً متوازن (بدون مغایرت)' : `${ledgerReport.discrepancies.length} مغایرت شناسایی شد`} · فروش تأییدشده: {formatToman(ledgerReport.orderTotals.grossVerifiedIrr)}
+                    وضعیت تراز: {ledgerReport.healthy ? 'کاملاً متوازن (بدون مغایرت)' : `${ledgerReport.discrepancies.length} مغایرت شناسایی شد`} · فروش تأییدشده: {formatUSD(ledgerReport.orderTotals.grossVerifiedIrr)}
                   </p>
                 </div>
                 <a
@@ -794,9 +794,9 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
                     {ledgerReport.accounts.map((acc) => (
                       <tr key={acc.label}>
                         <td className="py-2 pl-4 text-slate-900">{acc.label}</td>
-                        <td className="py-2 pl-4 text-slate-700">{formatToman(acc.creditsIrr)}</td>
-                        <td className="py-2 pl-4 text-slate-700">{formatToman(acc.debitsIrr)}</td>
-                        <td className="py-2 pl-4 font-bold text-slate-900">{formatToman(acc.computedBalanceIrr)}</td>
+                        <td className="py-2 pl-4 text-slate-700">{formatUSD(acc.creditsIrr)}</td>
+                        <td className="py-2 pl-4 text-slate-700">{formatUSD(acc.debitsIrr)}</td>
+                        <td className="py-2 pl-4 font-bold text-slate-900">{formatUSD(acc.computedBalanceIrr)}</td>
                         <td className="py-2">{acc.balanced ? 'سالم' : 'مغایرت'}</td>
                       </tr>
                     ))}
@@ -816,7 +816,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
                   <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                     <div>
                       <p className="font-mono-num font-semibold text-slate-900">
-                        فروشنده #{p.sellerId} · {formatToman(p.amountIrr)} · {p.status}
+                        فروشنده #{p.sellerId} · {formatUSD(p.amountIrr)} · {p.status}
                       </p>
                       <p className="font-mono-num text-slate-500">{p.shebaSnapshot}</p>
                     </div>
@@ -878,7 +878,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
                           <div className="grid grid-cols-2 gap-2 text-slate-600">
                             <span>شناسه تراکنش: {payment.id}</span>
                             <span>درگاه: {payment.provider}</span>
-                            <span>{formatToman(payment.amountIrr)}</span>
+                            <span>{formatUSD(payment.amountIrr)}</span>
                             <span>ثبت: {new Date(payment.createdAt).toLocaleString('fa-IR')}</span>
                           </div>
                           <button
@@ -924,7 +924,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
                             <div className="grid grid-cols-2 gap-2 text-slate-600">
                               <span>شناسه تراکنش: {payment.id}</span>
                               <span>درگاه: {payment.provider}</span>
-                              <span>{formatToman(payment.amountIrr)}</span>
+                              <span>{formatUSD(payment.amountIrr)}</span>
                               <span>مرجع: {payment.referenceId || 'ثبت نشده'}</span>
                               <span>وضعیت سفارش: {payment.orderStatus}</span>
                               <span>وضعیت پرداخت: {payment.orderPaymentStatus}</span>
