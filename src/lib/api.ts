@@ -90,7 +90,7 @@ export interface AuthSessionState {
   sessionToken?: string;
 }
 
-export function formatToman(irr: number): string {
-  const toman = Math.round(irr / 10);
-  return `${toman.toLocaleString('fa-IR')} تومان`;
+export function formatUSD(amountCents: number): string {
+  if (!Number.isSafeInteger(amountCents)) return '—';
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amountCents / 100);
 }
