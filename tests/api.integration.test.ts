@@ -214,6 +214,11 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
     const orderId = orderRes.body.data.order.id;
 
     const reviewOrderItemId = orderRes.body.data.items[0].id;
+    const unpaidReviewAttempt = await request(app)
+      .post(`/api/v1/products/${sampleProduct.slug}/reviews`)
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .send({ rating: 5, body: 'این نظر قبل از پرداخت تأییدشده نباید پذیرفته شود.' });
+    expect(unpaidReviewAttempt.status).toBe(403);
     await db.update(orders).set({ paymentStatus: 'verified', status: 'completed' }).where(eq(orders.id, orderId));
     await db.update(orderItems).set({ deliveryStatus: 'buyer_confirmed' }).where(eq(orderItems.id, reviewOrderItemId));
     const reviewRes = await request(app)
