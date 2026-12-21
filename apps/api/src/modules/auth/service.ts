@@ -325,7 +325,7 @@ export async function resolveSessionFromToken(rawToken: string): Promise<Authent
 
 export async function resolveFirebaseBearer(idToken: string): Promise<AuthenticatedContext | null> {
   try {
-    const decoded = await adminAuth.verifyIdToken(idToken);
+    const decoded = await verifyFirebaseIdToken(idToken);
     if (!hasVerifiedFirebaseEmail(decoded)) return null;
 
     const email = decoded.email.toLowerCase().trim();
