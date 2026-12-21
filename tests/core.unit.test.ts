@@ -41,6 +41,24 @@ function buildMinimalZipBuffer(
 }
 
 describe('Security & Cryptography Unit Tests', () => {
+  it('requires distinct independent session and encryption secrets in production', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('SESSION_SECRET', 'a'.repeat(48));
+    vi.stubEnv('ENCRYPTION_KEY', 'a'.repeat(48));
+    vi.resetModules();
+
+    try {
+      const { assertRuntimeConfiguration } = await import('../packages/config/index.ts');
+      expect(() => assertRuntimeConfiguration()).toThrow(/must be different independent secrets/);
+
+      vi.stubEnv('ENCRYPTION_KEY', 'b'.repeat(48));
+      expect(() => assertRuntimeConfiguration()).not.toThrow();
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
   it('requires a verified, non-empty Firebase email before account linking', () => {
     expect(hasVerifiedFirebaseEmail({ email: 'owner@example.com', email_verified: true })).toBe(true);
     expect(hasVerifiedFirebaseEmail({ email: 'owner@example.com', email_verified: false })).toBe(false);
