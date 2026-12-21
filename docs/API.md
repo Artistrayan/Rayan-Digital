@@ -35,6 +35,7 @@
   - `POST /api/v1/orders/items/:itemId/download-link` (تولید لینک دانلود امضاشده تازه)
   - `POST /api/v1/orders/items/:itemId/fulfill`, `POST /api/v1/orders/items/:itemId/confirm`, `POST /api/v1/orders/items/:itemId/dispute`
 - **پرداخت و دانلود امن**: `POST /api/v1/payments/initiate`, `POST /api/v1/payments/callback`, `GET /api/v1/payments/reconciliation/initiated`, `POST /api/v1/payments/reconciliation/:id/verify`, `GET /api/v1/payments/duplicate-payments`, `GET /api/v1/storage/download/:token`
+- **حسابداری چندارزی (فقط‌خواندنی، مدیر)**: `GET /api/v1/ledger/accounting/accounts`, `GET /api/v1/ledger/accounting/trial-balance`, `GET /api/v1/ledger/accounting/journals`, `GET /api/v1/ledger/accounting/fx-rates`, `GET /api/v1/ledger/accounting/settings` (همگی نیازمند `admin:ledger_read`؛ پرداخت تتر و کیف پول فعال نیستند).
 - **مالی و مدیریت**:
   - `GET /api/v1/ledger`, `GET /api/v1/ledger/reconciliation`, `GET /api/v1/ledger/export.csv`
   - `POST/PATCH /api/v1/ledger/payouts`
