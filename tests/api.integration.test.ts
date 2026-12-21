@@ -255,6 +255,9 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
     expect(secondRegRes.status).toBe(201);
     secondaryUserId = secondRegRes.body.data.user.id;
 
+    if (secondaryUserId === null || createdUserId === null || testReviewId === null) {
+      throw new Error('Review moderation test prerequisites were not initialized.');
+    }
     await assignRoleToUser(secondaryUserId, 'super_admin', createdUserId);
     const moderationRes = await request(app)
       .patch(`/api/v1/admin/reviews/${testReviewId}`)
