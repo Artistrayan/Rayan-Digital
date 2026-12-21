@@ -412,6 +412,7 @@ export const productReviews = pgTable(
     check('product_reviews_status_check', sql`${table.status} IN ('pending', 'approved', 'rejected')`),
     uniqueIndex('product_reviews_order_item_uidx').on(table.orderItemId),
     index('product_reviews_product_status_created_idx').on(table.productId, table.status, table.createdAt),
+    index('product_reviews_status_created_idx').on(table.status, table.createdAt),
     index('product_reviews_buyer_created_idx').on(table.buyerId, table.createdAt),
   ],
 );
