@@ -1,9 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Client, Pool } from 'pg';
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from './schema.ts';
 
-export type Database = ReturnType<typeof drizzle<typeof schema>>;
+export type Database = NodePgDatabase<typeof schema>;
 
 const isCloudflareWorker = process.env['RUNTIME_TARGET'] === 'cloudflare-worker';
 const requestDatabaseStorage = new AsyncLocalStorage<Database>();
