@@ -22,3 +22,6 @@ CREATE INDEX IF NOT EXISTS product_reviews_product_status_created_idx
   ON product_reviews (product_id, status, created_at);
 CREATE INDEX IF NOT EXISTS product_reviews_buyer_created_idx
   ON product_reviews (buyer_id, created_at);
+
+CREATE INDEX IF NOT EXISTS product_reviews_status_created_idx
+  ON product_reviews (status, created_at);
