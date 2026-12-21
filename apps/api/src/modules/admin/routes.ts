@@ -8,6 +8,7 @@ import {
   orders,
   paymentTransactions,
   payoutRequests,
+  productAssets,
   products,
   refundRequests,
   sellers,
@@ -21,8 +22,10 @@ import {
 import { recordAuditLog } from '../../core/audit.ts';
 import { AppError, sendSuccess } from '../../core/errors.ts';
 import { requireAuth, requirePermission, type ApiRequest } from '../auth/middleware.ts';
-import { adminApproveRefund } from '../orders/service.ts';
+import { getQueuesStatus } from '../jobs/queues.ts';
+import { adminApproveRefund, expireStaleUnpaidOrders } from '../orders/service.ts';
 import { assignRoleToUser, listRolesWithPermissions } from '../rbac/service.ts';
+import { scanStoredAssetById } from '../storage/service.ts';
 
 export const adminRouter = Router();
 
@@ -30,17 +33,38 @@ adminRouter.use(requireAuth);
 
 adminRouter.get('/overview', requirePermission('admin:audit_read'), async (_req, res, next) => {
   try {
-    const [[userCnt], [sellerCnt], [productCnt], [orderCnt], [pendingSellers], [pendingProducts], [pendingPayouts], [openDisputes]] =
-      await Promise.all([
-        db.select({ c: sql<string>`count(*)` }).from(users),
-        db.select({ c: sql<string>`count(*)` }).from(sellers),
-        db.select({ c: sql<string>`count(*)` }).from(products),
-        db.select({ c: sql<string>`count(*)` }).from(orders),
-        db.select({ c: sql<string>`count(*)` }).from(sellers).where(eq(sellers.status, 'pending_review')),
-        db.select({ c: sql<string>`count(*)` }).from(products).where(eq(products.status, 'pending_review')),
-        db.select({ c: sql<string>`count(*)` }).from(payoutRequests).where(eq(payoutRequests.status, 'pending')),
-        db.select({ c: sql<string>`count(*)` }).from(disputes).where(eq(disputes.status, 'open')),
-      ]);
+    const [
+      [userCnt],
+      [sellerCnt],
+      [productCnt],
+      [orderCnt],
+      [pendingSellers],
+      [pendingProducts],
+      [pendingPayouts],
+      [openDisputes],
+      [duplicatePayments],
+      [quarantinedAssets],
+      [salesTotals],
+    ] = await Promise.all([
+      db.select({ c: sql<string>`count(*)` }).from(users),
+      db.select({ c: sql<string>`count(*)` }).from(sellers),
+      db.select({ c: sql<string>`count(*)` }).from(products),
+      db.select({ c: sql<string>`count(*)` }).from(orders),
+      db.select({ c: sql<string>`count(*)` }).from(sellers).where(eq(sellers.status, 'pending_review')),
+      db.select({ c: sql<string>`count(*)` }).from(products).where(eq(products.status, 'pending_review')),
+      db.select({ c: sql<string>`count(*)` }).from(payoutRequests).where(eq(payoutRequests.status, 'pending')),
+      db.select({ c: sql<string>`count(*)` }).from(disputes).where(eq(disputes.status, 'open')),
+      db.select({ c: sql<string>`count(*)` }).from(paymentTransactions).where(eq(paymentTransactions.status, 'duplicate_paid')),
+      db.select({ c: sql<string>`count(*)` }).from(productAssets).where(eq(productAssets.scanStatus, 'infected')),
+      db
+        .select({
+          grossIrr: sql<string>`COALESCE(SUM(CASE WHEN ${orders.paymentStatus} IN ('verified', 'refunded') THEN ${orderItems.lineTotalIrr} ELSE 0 END), 0)`,
+          commissionIrr: sql<string>`COALESCE(SUM(CASE WHEN ${orders.paymentStatus} IN ('verified', 'refunded') THEN ${orderItems.commissionAmountIrr} ELSE 0 END), 0)`,
+          refundedIrr: sql<string>`COALESCE(SUM(${orderItems.refundedAmountIrr}), 0)`,
+        })
+        .from(orderItems)
+        .innerJoin(orders, eq(orderItems.orderId, orders.id)),
+    ]);
 
     sendSuccess(res, {
       metrics: {
@@ -52,6 +76,11 @@ adminRouter.get('/overview', requirePermission('admin:audit_read'), async (_req,
         pendingProductsCount: Number(pendingProducts?.c || 0),
         pendingPayoutsCount: Number(pendingPayouts?.c || 0),
         openDisputesCount: Number(openDisputes?.c || 0),
+        duplicatePaymentsCount: Number(duplicatePayments?.c || 0),
+        quarantinedAssetsCount: Number(quarantinedAssets?.c || 0),
+        grossSalesIrr: Number(salesTotals?.grossIrr || 0),
+        platformCommissionIrr: Number(salesTotals?.commissionIrr || 0),
+        refundedIrr: Number(salesTotals?.refundedIrr || 0),
       },
     });
   } catch (err) {
@@ -238,6 +267,79 @@ adminRouter.get('/audit-logs', requirePermission('admin:audit_read'), async (_re
   try {
     const logs = await db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(150);
     sendSuccess(res, { logs });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.get('/jobs/status', requirePermission('admin:audit_read'), async (_req, res, next) => {
+  try {
+    const status = await getQueuesStatus();
+    sendSuccess(res, status);
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/jobs/expire-unpaid-orders', requirePermission('admin:orders_manage'), async (req: ApiRequest, res, next) => {
+  try {
+    const result = await expireStaleUnpaidOrders();
+    await recordAuditLog({
+      actorUserId: req.auth!.user.id,
+      action: 'admin.jobs.expire_unpaid_orders',
+      targetType: 'order_batch',
+      targetId: result.expiredOrderIds.length,
+      metadata: result,
+      req,
+    });
+    sendSuccess(res, result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.get('/assets', requirePermission('admin:products_review'), async (_req, res, next) => {
+  try {
+    const assets = await db
+      .select({
+        id: productAssets.id,
+        productId: productAssets.productId,
+        originalFilename: productAssets.originalFilename,
+        mimeType: productAssets.mimeType,
+        sizeBytes: productAssets.sizeBytes,
+        storageDriver: productAssets.storageDriver,
+        scanStatus: productAssets.scanStatus,
+        scanEngine: productAssets.scanEngine,
+        scanSummary: productAssets.scanSummary,
+        scannedAt: productAssets.scannedAt,
+        quarantinedAt: productAssets.quarantinedAt,
+        createdAt: productAssets.createdAt,
+      })
+      .from(productAssets)
+      .orderBy(desc(productAssets.createdAt))
+      .limit(100);
+    sendSuccess(res, { assets });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/assets/:id/rescan', requirePermission('admin:products_review'), async (req: ApiRequest, res, next) => {
+  try {
+    const assetId = Number(req.params.id);
+    if (!Number.isInteger(assetId) || assetId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه فایل نامعتبر است.');
+    }
+    const updated = await scanStoredAssetById(assetId);
+    await recordAuditLog({
+      actorUserId: req.auth!.user.id,
+      action: 'admin.asset.rescanned',
+      targetType: 'product_asset',
+      targetId: assetId,
+      metadata: { scanStatus: updated.scanStatus, scanEngine: updated.scanEngine },
+      req,
+    });
+    sendSuccess(res, { asset: updated });
   } catch (err) {
     next(err);
   }

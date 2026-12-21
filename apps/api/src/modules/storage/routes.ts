@@ -7,6 +7,7 @@ import {
   orders,
   productAssets,
 } from '../../../../../packages/database/index.ts';
+import { appConfig } from '../../../../../packages/config/index.ts';
 import { recordAuditLog } from '../../core/audit.ts';
 import { sha256Hex } from '../../core/crypto.ts';
 import { AppError } from '../../core/errors.ts';
@@ -63,6 +64,18 @@ storageRouter.get('/download/:token', requireAuth, async (req: ApiRequest, res, 
 
     if (record.asset.productId !== record.item.productId) {
       throw new AppError(404, 'ASSET_NOT_FOUND', 'فایل به این محصول تعلق ندارد.');
+    }
+
+    if (record.asset.scanStatus === 'infected' || record.asset.quarantinedAt) {
+      throw new AppError(403, 'ASSET_QUARANTINED', 'این فایل در اسکن امنیتی مشکوک تشخیص داده شده و قرنطینه است.');
+    }
+
+    if (appConfig.clamav.requireCleanForDownload && record.asset.scanStatus !== 'clean') {
+      throw new AppError(
+        403,
+        'ASSET_SCAN_REQUIRED',
+        'این فایل هنوز تأییدیه اسکن بدافزار (clean) دریافت نکرده است.',
+      );
     }
 
     const loaded = await readPrivateAssetForDelivery({

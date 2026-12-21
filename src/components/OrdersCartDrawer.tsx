@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { Download, Trash2, X } from 'lucide-react';
 import { apiRequest, ApiClientError, formatToman, type AuthSessionState } from '../lib/api.ts';
 
 interface CartItemDto {
@@ -18,6 +18,7 @@ interface OrderDto {
   paymentStatus: string;
   totalIrr: number;
   createdAt: string;
+  expiresAt?: string | null;
 }
 
 interface OrderDetailDto {
@@ -27,6 +28,7 @@ interface OrderDetailDto {
     productTitleSnapshot: string;
     quantity: number;
     lineTotalIrr: number;
+    refundedAmountIrr?: number;
     deliveryTypeSnapshot: string;
     deliveryStatus: string;
     availableAssets: Array<{ id: number; originalFilename: string; sizeBytes: number }>;
@@ -35,8 +37,34 @@ interface OrderDetailDto {
       deliveryMode: string;
       sellerMessage: string | null;
       decryptedPayload: string | null;
+      downloadCount?: number;
+      maxDownloads?: number;
       buyerConfirmedAt: string | null;
     }>;
+  }>;
+  history?: Array<{
+    id: number;
+    fromStatus: string | null;
+    toStatus: string;
+    note: string | null;
+    createdAt: string;
+  }>;
+  disputes?: Array<{
+    id: number;
+    orderItemId: number;
+    reason: string;
+    status: string;
+    resolution: string | null;
+    adminNote: string | null;
+  }>;
+  refundRequests?: Array<{
+    id: number;
+    orderItemId: number | null;
+    refundType: string;
+    amountIrr: number;
+    reason: string;
+    status: string;
+    adminNote: string | null;
   }>;
 }
 
@@ -60,6 +88,7 @@ export function CartDrawer({
   const [buyerNotes, setBuyerNotes] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const loadCart = async () => {
     if (!session) return;
@@ -93,6 +122,7 @@ export function CartDrawer({
     }
     setLoading(true);
     setMessage(null);
+    setError(null);
     try {
       const idem = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
       const created = await apiRequest<{ order: OrderDto }>('/orders', {
@@ -101,9 +131,10 @@ export function CartDrawer({
       });
       await loadCart();
       await onCartChanged();
+      setBuyerNotes('');
       setMessage(`سفارش ${created.order.orderNumber} با موفقیت ثبت شد. از بخش سفارش‌ها پرداخت را تکمیل کنید.`);
     } catch (err) {
-      setMessage(err instanceof ApiClientError ? err.message : 'ثبت سفارش ناموفق بود.');
+      setError(err instanceof ApiClientError ? err.message : 'ثبت سفارش ناموفق بود.');
     } finally {
       setLoading(false);
     }
@@ -123,6 +154,11 @@ export function CartDrawer({
           {message && (
             <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
               {message}
+            </div>
+          )}
+          {error && (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+              {error}
             </div>
           )}
 
@@ -207,6 +243,14 @@ export function OrdersView({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Dispute & Refund form state
+  const [disputeItemId, setDisputeItemId] = useState<number | null>(null);
+  const [disputeReason, setDisputeReason] = useState('');
+  const [refundOpen, setRefundOpen] = useState(false);
+  const [refundItemId, setRefundItemId] = useState<string>('');
+  const [refundAmountIrr, setRefundAmountIrr] = useState<string>('');
+  const [refundReason, setRefundReason] = useState('');
+
   const loadOrders = async () => {
     if (!session) return;
     try {
@@ -239,6 +283,8 @@ export function OrdersView({
   const openOrderDetail = async (id: number) => {
     setError(null);
     setFeedback(null);
+    setDisputeItemId(null);
+    setRefundOpen(false);
     try {
       const data = await apiRequest<OrderDetailDto>(`/orders/${id}`);
       setSelectedOrder(data);
@@ -270,7 +316,7 @@ export function OrdersView({
       await apiRequest(`/orders/${orderId}/cancel`, { method: 'POST' });
       await loadOrders();
       await openOrderDetail(orderId);
-      setFeedback('سفارش لغو شد.');
+      setFeedback('سفارش لغو شد و کلیدهای رزروشده آزاد گردید.');
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'لغو سفارش ممکن نیست.');
     }
@@ -284,6 +330,63 @@ export function OrdersView({
       setFeedback('دریافت محصول با موفقیت تأیید شد.');
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'خطا در تأیید دریافت.');
+    }
+  };
+
+  const handleDownloadAsset = async (itemId: number, assetId: number) => {
+    setError(null);
+    setFeedback(null);
+    try {
+      const link = await apiRequest<{ downloadUrl: string; expiresAt: string }>(
+        `/orders/items/${itemId}/download-link`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ assetId }),
+        },
+      );
+      window.location.assign(link.downloadUrl);
+      setFeedback('لینک دانلود موقت و مجاز ایجاد شد.');
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'خطا در ایجاد لینک دانلود.');
+    }
+  };
+
+  const submitDispute = async (e: React.FormEvent, itemId: number, orderId: number) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiRequest(`/orders/items/${itemId}/dispute`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: disputeReason }),
+      });
+      setDisputeReason('');
+      setDisputeItemId(null);
+      await openOrderDetail(orderId);
+      setFeedback('اختلاف ثبت شد و به مدیران ارسال گردید.');
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'خطا در ثبت اختلاف.');
+    }
+  };
+
+  const submitRefund = async (e: React.FormEvent, orderId: number) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      const payload: Record<string, unknown> = { reason: refundReason };
+      if (refundItemId) payload['orderItemId'] = Number(refundItemId);
+      if (refundAmountIrr.trim()) payload['amountIrr'] = Number(refundAmountIrr);
+      await apiRequest(`/orders/${orderId}/refund`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setRefundReason('');
+      setRefundItemId('');
+      setRefundAmountIrr('');
+      setRefundOpen(false);
+      await openOrderDetail(orderId);
+      setFeedback('درخواست بازپرداخت ثبت شد و در صف بررسی مدیر قرار گرفت.');
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'خطا در ثبت درخواست بازپرداخت.');
     }
   };
 
@@ -345,7 +448,7 @@ export function OrdersView({
                     وضعیت: {selectedOrder.order.status} · پرداخت: {selectedOrder.order.paymentStatus}
                   </p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   {selectedOrder.order.paymentStatus !== 'verified' &&
                     selectedOrder.order.status !== 'cancelled' && (
                       <>
@@ -365,8 +468,64 @@ export function OrdersView({
                         </button>
                       </>
                     )}
+                  {selectedOrder.order.paymentStatus === 'verified' &&
+                    selectedOrder.order.status !== 'refunded' && (
+                      <button
+                        type="button"
+                        onClick={() => setRefundOpen((v) => !v)}
+                        className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        درخواست بازپرداخت (کامل / جزئی)
+                      </button>
+                    )}
                 </div>
               </div>
+
+              {refundOpen && (
+                <form
+                  onSubmit={(e) => submitRefund(e, selectedOrder.order.id)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3 text-xs"
+                >
+                  <p className="font-semibold text-slate-900">ثبت درخواست بازپرداخت</p>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <select
+                      value={refundItemId}
+                      onChange={(e) => setRefundItemId(e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+                    >
+                      <option value="">بازپرداخت کل سفارش</option>
+                      {selectedOrder.items.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          جزئی: {item.productTitleSnapshot} ({formatToman(item.lineTotalIrr - (item.refundedAmountIrr || 0))})
+                        </option>
+                      ))}
+                    </select>
+                    {refundItemId && (
+                      <input
+                        type="number"
+                        min={1}
+                        value={refundAmountIrr}
+                        onChange={(e) => setRefundAmountIrr(e.target.value)}
+                        placeholder="مبلغ بازپرداخت جزئی به ریال (اختیاری)"
+                        dir="ltr"
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+                      />
+                    )}
+                  </div>
+                  <textarea
+                    required
+                    minLength={10}
+                    rows={2}
+                    value={refundReason}
+                    onChange={(e) => setRefundReason(e.target.value)}
+                    placeholder="دلیل درخواست بازپرداخت (حداقل ۱۰ کاراکتر)"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                  />
+                  <button type="submit" className="rounded-lg bg-slate-900 px-4 py-2 font-medium text-white">
+                    ارسال درخواست بازپرداخت
+                  </button>
+                </form>
+              )}
 
               <div className="space-y-4">
                 {selectedOrder.items.map((item) => (
@@ -381,7 +540,26 @@ export function OrdersView({
                     </div>
                     <p className="text-xs text-slate-500">
                       وضعیت تحویل: {item.deliveryStatus} · تعداد: {item.quantity}
+                      {(item.refundedAmountIrr || 0) > 0
+                        ? ` · بازپرداخت‌شده: ${formatToman(item.refundedAmountIrr || 0)}`
+                        : ''}
                     </p>
+
+                    {item.availableAssets.length > 0 && (
+                      <div className="space-y-1.5">
+                        {item.availableAssets.map((asset) => (
+                          <button
+                            key={asset.id}
+                            type="button"
+                            onClick={() => handleDownloadAsset(item.id, asset.id)}
+                            className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>دانلود امن: {asset.originalFilename}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
                     {item.deliveries.map((del) => (
                       <div key={del.id} className="rounded-md bg-slate-50 p-3 text-xs space-y-1.5">
@@ -394,18 +572,72 @@ export function OrdersView({
                       </div>
                     ))}
 
-                    {item.deliveryStatus === 'seller_submitted' && (
-                      <button
-                        type="button"
-                        onClick={() => handleConfirmItem(item.id, selectedOrder.order.id)}
-                        className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800"
+                    <div className="flex flex-wrap gap-2">
+                      {item.deliveryStatus === 'seller_submitted' && (
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmItem(item.id, selectedOrder.order.id)}
+                          className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800"
+                        >
+                          تأیید دریافت محصول
+                        </button>
+                      )}
+                      {selectedOrder.order.paymentStatus === 'verified' && item.deliveryStatus !== 'disputed' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDisputeItemId(disputeItemId === item.id ? null : item.id)
+                          }
+                          className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                        >
+                          ثبت اختلاف
+                        </button>
+                      )}
+                    </div>
+
+                    {disputeItemId === item.id && (
+                      <form
+                        onSubmit={(e) => submitDispute(e, item.id, selectedOrder.order.id)}
+                        className="space-y-2 border-t border-slate-100 pt-3"
                       >
-                        تأیید دریافت محصول
-                      </button>
+                        <textarea
+                          required
+                          minLength={10}
+                          rows={2}
+                          value={disputeReason}
+                          onChange={(e) => setDisputeReason(e.target.value)}
+                          placeholder="شرح مشکل یا مغایرت تحویل (حداقل ۱۰ کاراکتر)"
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-medium text-white"
+                        >
+                          ارسال اختلاف به پشتیبانی
+                        </button>
+                      </form>
                     )}
                   </div>
                 ))}
               </div>
+
+              {selectedOrder.history && selectedOrder.history.length > 0 && (
+                <div className="border-t border-slate-100 pt-4 space-y-2">
+                  <h4 className="text-xs font-bold text-slate-900">تاریخچه وضعیت سفارش</h4>
+                  <div className="space-y-1.5 text-xs text-slate-600">
+                    {selectedOrder.history.map((h) => (
+                      <div key={h.id} className="flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          {h.toStatus} {h.note ? `· ${h.note}` : ''}
+                        </span>
+                        <span className="font-mono-num text-[11px] text-slate-400">
+                          {new Date(h.createdAt).toLocaleString('fa-IR')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">

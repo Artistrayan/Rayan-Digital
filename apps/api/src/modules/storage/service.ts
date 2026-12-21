@@ -1,10 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { eq } from 'drizzle-orm';
 import { appConfig } from '../../../../../packages/config/index.ts';
+import { db, productAssets } from '../../../../../packages/database/index.ts';
 import { AppError } from '../../core/errors.ts';
+import { inspectZipArchiveBuffer, scanBufferWithClamAv } from './scanner.ts';
 
 const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
@@ -117,6 +120,12 @@ export function validateUploadBuffer(params: {
   if (!matchesMagicBytes(params.buffer, ext)) {
     throw new AppError(400, 'FILE_SIGNATURE_MISMATCH', 'محتوای واقعی فایل با پسوند آن همخوانی ندارد یا غیرمجاز است.');
   }
+  if (ext === '.zip') {
+    const zipCheck = inspectZipArchiveBuffer(params.buffer);
+    if (!zipCheck.valid) {
+      throw new AppError(400, 'UNSAFE_ZIP_ARCHIVE', zipCheck.reason || 'فایل ZIP ناامن یا نامعتبر است.');
+    }
+  }
 
   const sha256 = crypto.createHash('sha256').update(params.buffer).digest('hex');
   return { ext, sha256 };
@@ -210,4 +219,62 @@ export async function readPrivateAssetForDelivery(params: {
   } catch {
     throw new AppError(404, 'ASSET_FILE_MISSING', 'فایل محصول روی ذخیره‌ساز یافت نشد.');
   }
+}
+
+export async function readRawPrivateAssetBuffer(storageDriver: string, storageKey: string): Promise<Buffer> {
+  if (storageDriver === 's3') {
+    if (!isS3Configured()) {
+      throw new AppError(503, 'STORAGE_NOT_CONFIGURED', 'پیکربندی S3/R2 کامل نیست.');
+    }
+    const client = getS3Client();
+    const output = await client.send(
+      new GetObjectCommand({
+        Bucket: appConfig.s3.bucket,
+        Key: storageKey,
+      }),
+    );
+    const bytes = await output.Body?.transformToByteArray();
+    if (!bytes) {
+      throw new AppError(404, 'ASSET_FILE_MISSING', 'فایل روی ذخیره‌ساز یافت نشد.');
+    }
+    return Buffer.from(bytes);
+  }
+  const fullPath = resolveConfinedLocalPath(storageKey);
+  return fs.readFile(fullPath);
+}
+
+export async function deletePrivateAssetObject(storageDriver: string, storageKey: string): Promise<void> {
+  if (storageDriver === 's3') {
+    if (!isS3Configured()) return;
+    const client = getS3Client();
+    await client.send(new DeleteObjectCommand({ Bucket: appConfig.s3.bucket, Key: storageKey }));
+    return;
+  }
+  const fullPath = resolveConfinedLocalPath(storageKey);
+  await fs.rm(fullPath, { force: true });
+}
+
+export async function scanStoredAssetById(assetId: number) {
+  const [asset] = await db.select().from(productAssets).where(eq(productAssets.id, assetId)).limit(1);
+  if (!asset) {
+    throw new AppError(404, 'ASSET_NOT_FOUND', 'فایل یافت نشد.');
+  }
+
+  const buffer = await readRawPrivateAssetBuffer(asset.storageDriver, asset.storageKey);
+  const outcome = await scanBufferWithClamAv(buffer);
+  const now = new Date();
+
+  const [updated] = await db
+    .update(productAssets)
+    .set({
+      scanStatus: outcome.status,
+      scanEngine: outcome.engine,
+      scanSummary: outcome.summary,
+      scannedAt: now,
+      quarantinedAt: outcome.status === 'infected' ? now : asset.quarantinedAt,
+    })
+    .where(eq(productAssets.id, assetId))
+    .returning();
+
+  return updated;
 }

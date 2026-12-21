@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   categories,
@@ -20,6 +20,7 @@ import { categoryAttributes } from '../../../../../packages/database/index.ts';
 import { recordAuditLog } from '../../core/audit.ts';
 import { AppError, sendSuccess } from '../../core/errors.ts';
 import { authenticateOptional, requireAuth, requirePermission, type ApiRequest } from '../auth/middleware.ts';
+import { createUserNotification } from '../notifications/service.ts';
 import {
   addLicenseKeysToProduct,
   attachPrivateAssetToProduct,
@@ -47,6 +48,12 @@ productsRouter.get('/', authenticateOptional, async (req: ApiRequest, res, next)
     const isAdmin = Boolean(req.auth?.permissions.includes('admin:products_review'));
     const includeAllStatuses = req.query.includeAllStatuses === 'true' && isAdmin;
 
+    const rawSort = typeof req.query.sort === 'string' ? req.query.sort : undefined;
+    const sort =
+      rawSort === 'price_asc' || rawSort === 'price_desc' || rawSort === 'popular' || rawSort === 'newest'
+        ? rawSort
+        : 'newest';
+
     const result = await listPublicProducts({
       categorySlug: typeof req.query.category === 'string' ? req.query.category : undefined,
       productType: typeof req.query.productType === 'string' ? req.query.productType : undefined,
@@ -57,6 +64,7 @@ productsRouter.get('/', authenticateOptional, async (req: ApiRequest, res, next)
       maxPriceIrr: req.query.maxPriceIrr ? Number(req.query.maxPriceIrr) : undefined,
       includeAllStatuses,
       dynamicAttrs,
+      sort,
       page: req.query.page ? Number(req.query.page) : 1,
       pageSize: req.query.pageSize ? Number(req.query.pageSize) : 24,
     });
@@ -234,6 +242,13 @@ productsRouter.patch('/:id', requireAuth, async (req: ApiRequest, res, next) => 
     }
 
     const parsed = updateProductSchema.parse(req.body);
+    const effectivePrice = parsed.priceIrr ?? existing.priceIrr;
+    const effectiveCompareAt =
+      parsed.compareAtPriceIrr !== undefined ? parsed.compareAtPriceIrr : existing.compareAtPriceIrr;
+    if (effectiveCompareAt !== null && effectiveCompareAt !== undefined && effectiveCompareAt <= effectivePrice) {
+      throw new AppError(400, 'INVALID_COMPARE_AT_PRICE', 'قیمت قبل از تخفیف باید بیشتر از قیمت فروش باشد.');
+    }
+
     let nextAttributes = existing.attributes;
     if (parsed.attributes) {
       const targetCatId = parsed.categoryId ?? existing.categoryId;
@@ -310,6 +325,24 @@ productsRouter.patch(
         req,
       });
 
+      if (updated.sellerId) {
+        const [seller] = await db
+          .select({ userId: sellers.userId })
+          .from(sellers)
+          .where(eq(sellers.id, updated.sellerId))
+          .limit(1);
+        if (seller) {
+          await createUserNotification({
+            userId: seller.userId,
+            eventType: 'product.reviewed',
+            title: `نتیجه بررسی محصول «${updated.title}»`,
+            body: `وضعیت جدید محصول: ${parsed.status}${parsed.reviewNote ? ` — یادداشت مدیر: ${parsed.reviewNote}` : ''}`,
+            category: 'seller',
+            metadata: { productId: updated.id, status: parsed.status },
+          });
+        }
+      }
+
       const { autoPayloadTemplate: _hidden, ...safeUpdated } = updated;
       sendSuccess(res, { product: safeUpdated });
     } catch (err) {
@@ -353,6 +386,79 @@ productsRouter.post('/:id/assets', requireAuth, async (req: ApiRequest, res, nex
       req,
     );
     sendSuccess(res, { asset }, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+productsRouter.get('/:id/inventory', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const productId = Number(req.params.id);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه محصول نامعتبر است.');
+    }
+
+    const [product] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
+    if (!product) {
+      throw new AppError(404, 'PRODUCT_NOT_FOUND', 'محصول یافت نشد.');
+    }
+
+    const isAdmin = req.auth!.permissions.includes('admin:products_review');
+    if (!isAdmin) {
+      const [seller] = await db
+        .select({ id: sellers.id })
+        .from(sellers)
+        .where(eq(sellers.userId, req.auth!.user.id))
+        .limit(1);
+      if (!seller || product.sellerId !== seller.id) {
+        throw new AppError(403, 'FORBIDDEN', 'شما مجوز مشاهده موجودی این محصول را ندارید.');
+      }
+    }
+
+    const assets = await db
+      .select({
+        id: productAssets.id,
+        originalFilename: productAssets.originalFilename,
+        mimeType: productAssets.mimeType,
+        sizeBytes: productAssets.sizeBytes,
+        sha256: productAssets.sha256,
+        storageDriver: productAssets.storageDriver,
+        scanStatus: productAssets.scanStatus,
+        scanEngine: productAssets.scanEngine,
+        scanSummary: productAssets.scanSummary,
+        scannedAt: productAssets.scannedAt,
+        quarantinedAt: productAssets.quarantinedAt,
+        createdAt: productAssets.createdAt,
+      })
+      .from(productAssets)
+      .where(eq(productAssets.productId, productId))
+      .orderBy(desc(productAssets.createdAt));
+
+    const keyCounts = await db
+      .select({
+        status: licenseKeys.status,
+        count: sql<string>`count(*)`,
+      })
+      .from(licenseKeys)
+      .where(eq(licenseKeys.productId, productId))
+      .groupBy(licenseKeys.status);
+
+    const licenseSummary = {
+      available: 0,
+      reserved: 0,
+      allocated: 0,
+    };
+    for (const row of keyCounts) {
+      if (row.status === 'available') licenseSummary.available = Number(row.count);
+      if (row.status === 'reserved') licenseSummary.reserved = Number(row.count);
+      if (row.status === 'allocated') licenseSummary.allocated = Number(row.count);
+    }
+
+    sendSuccess(res, {
+      productId,
+      assets,
+      licenseSummary,
+    });
   } catch (err) {
     next(err);
   }

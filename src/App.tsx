@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ShoppingBag, User } from 'lucide-react';
+import { Bell, Menu, ShoppingBag, User, X } from 'lucide-react';
 import { AdminPortalView } from './components/AdminPortalView.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
+import { NotificationsModal } from './components/NotificationsModal.tsx';
 import { CartDrawer, OrdersView } from './components/OrdersCartDrawer.tsx';
 import { SellerPortalView } from './components/SellerPortalView.tsx';
 import { StorefrontView } from './components/StorefrontView.tsx';
@@ -14,8 +15,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('store');
   const [session, setSession] = useState<AuthSessionState | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
   const [cartCount, setCartCount] = useState(0);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [bannerMessage, setBannerMessage] = useState<string | null>(null);
 
   const refreshCartCount = useCallback(async (hasSession: boolean) => {
     if (!hasSession) {
@@ -30,17 +35,47 @@ export default function App() {
     }
   }, []);
 
+  const refreshUnreadNotifications = useCallback(async (hasSession: boolean) => {
+    if (!hasSession) {
+      setUnreadNotifications(0);
+      return;
+    }
+    try {
+      const res = await apiRequest<{ unreadCount: number }>('/notifications?limit=20');
+      setUnreadNotifications(res.unreadCount);
+    } catch {
+      setUnreadNotifications(0);
+    }
+  }, []);
+
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const verifyToken = params.get('verifyEmailToken');
+    if (verifyToken) {
+      apiRequest<{ verified: boolean }>('/notifications/email-verification/confirm', {
+        method: 'POST',
+        body: JSON.stringify({ token: verifyToken }),
+      })
+        .then(() => {
+          setBannerMessage('ایمیل حساب کاربری شما با موفقیت تأیید شد.');
+          window.history.replaceState({}, '', window.location.pathname);
+        })
+        .catch(() => {
+          setBannerMessage('لینک تأیید ایمیل نامعتبر یا منقضی شده است.');
+        });
+    }
+
     apiRequest<AuthSessionState>('/auth/me')
       .then((data) => {
         setAuthTokens(data.csrfToken || null);
         setSession(data);
         refreshCartCount(true);
+        refreshUnreadNotifications(true);
       })
       .catch(() => {
         setSession(null);
       });
-  }, [refreshCartCount]);
+  }, [refreshCartCount, refreshUnreadNotifications]);
 
   const handleLogout = async () => {
     try {
@@ -56,70 +91,73 @@ export default function App() {
     clearAuthTokens();
     setSession(null);
     setCartCount(0);
+    setUnreadNotifications(0);
     setActiveTab('store');
+  };
+
+  const selectTab = (tab: ActiveTab) => {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
   };
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] text-slate-900">
       {/* Strict 3-Zone Top Bar */}
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-6 py-4">
-          <button
-            type="button"
-            onClick={() => setActiveTab('store')}
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
-          >
-            Rayan Digital Market
-          </button>
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-6 py-4">
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="rounded-lg p-1.5 text-slate-700 hover:bg-slate-100 md:hidden"
+              aria-label="منو"
+            >
+              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => selectTab('store')}
+              className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            >
+              Rayan Digital Market
+            </button>
+          </div>
 
           <nav className="hidden items-center gap-6 text-sm font-medium text-slate-600 md:flex">
-            <button
-              type="button"
-              onClick={() => setActiveTab('store')}
-              className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${
-                activeTab === 'store' ? 'text-slate-900 underline underline-offset-8' : ''
-              }`}
-            >
+            <button type="button" onClick={() => selectTab('store')} className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${activeTab === 'store' ? 'text-slate-900 underline underline-offset-8' : ''}`}>
               فروشگاه
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('orders')}
-              className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${
-                activeTab === 'orders' ? 'text-slate-900 underline underline-offset-8' : ''
-              }`}
-            >
+            <button type="button" onClick={() => selectTab('orders')} className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${activeTab === 'orders' ? 'text-slate-900 underline underline-offset-8' : ''}`}>
               سفارش‌ها
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('seller')}
-              className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${
-                activeTab === 'seller' ? 'text-slate-900 underline underline-offset-8' : ''
-              }`}
-            >
+            <button type="button" onClick={() => selectTab('seller')} className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${activeTab === 'seller' ? 'text-slate-900 underline underline-offset-8' : ''}`}>
               پنل فروشندگان
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('admin')}
-              className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${
-                activeTab === 'admin' ? 'text-slate-900 underline underline-offset-8' : ''
-              }`}
-            >
+            <button type="button" onClick={() => selectTab('admin')} className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${activeTab === 'admin' ? 'text-slate-900 underline underline-offset-8' : ''}`}>
               مدیریت
             </button>
-            <button
-              type="button"
-              onClick={() => setCartDrawerOpen(true)}
-              className="flex items-center gap-1.5 transition-colors hover:text-slate-900 whitespace-nowrap shrink-0"
-            >
+            <button type="button" onClick={() => setCartDrawerOpen(true)} className="flex items-center gap-1.5 transition-colors hover:text-slate-900 whitespace-nowrap shrink-0">
               <ShoppingBag className="h-4 w-4" />
-              <span>سبد خرید ({cartCount.toLocaleString('fa-IR')})</span>
+              <span>سبد ({cartCount.toLocaleString('fa-IR')})</span>
             </button>
           </nav>
 
-          <div className="shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            {session && (
+              <button
+                type="button"
+                onClick={() => setNotificationsOpen(true)}
+                className="relative rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50"
+                aria-label="اعلان‌ها"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadNotifications > 0 && (
+                  <span className="font-mono-num absolute -top-1 -left-1 h-4 min-w-4 rounded-full bg-slate-900 px-1 text-center text-[10px] leading-4 text-white">
+                    {unreadNotifications}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
@@ -130,9 +168,37 @@ export default function App() {
             </button>
           </div>
         </div>
+
+        {mobileMenuOpen && (
+          <div className="border-t border-slate-100 bg-white px-6 py-3 md:hidden">
+            <div className="flex flex-col gap-3 text-sm font-medium text-slate-700">
+              <button type="button" onClick={() => selectTab('store')} className="text-right">فروشگاه</button>
+              <button type="button" onClick={() => selectTab('orders')} className="text-right">سفارش‌ها</button>
+              <button type="button" onClick={() => selectTab('seller')} className="text-right">پنل فروشندگان</button>
+              <button type="button" onClick={() => selectTab('admin')} className="text-right">مدیریت</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setCartDrawerOpen(true);
+                }}
+                className="text-right"
+              >
+                سبد خرید ({cartCount.toLocaleString('fa-IR')})
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
-      <main className="mx-auto max-w-7xl px-6 py-10">
+      <main className="mx-auto max-w-7xl px-6 py-10 space-y-6">
+        {bannerMessage && (
+          <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-800">
+            <span>{bannerMessage}</span>
+            <button type="button" onClick={() => setBannerMessage(null)} className="text-slate-500 hover:text-slate-900">بستن</button>
+          </div>
+        )}
+
         {activeTab === 'store' && (
           <StorefrontView
             session={session}
@@ -165,8 +231,16 @@ export default function App() {
         onAuthenticated={(newSession) => {
           setSession(newSession);
           refreshCartCount(true);
+          refreshUnreadNotifications(true);
         }}
         onLogout={handleLogout}
+      />
+
+      <NotificationsModal
+        isOpen={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+        session={session}
+        onUnreadCountChange={setUnreadNotifications}
       />
 
       <CartDrawer

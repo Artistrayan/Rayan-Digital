@@ -164,9 +164,38 @@ export const createProductSchema = z.object({
   autoPayloadTemplate: z.string().trim().max(4000).optional(),
   manualInstructions: z.string().trim().max(2000).optional(),
   submitForReview: z.boolean().default(true),
-});
+}).refine(
+  (data) =>
+    data.compareAtPriceIrr === undefined ||
+    data.compareAtPriceIrr === null ||
+    data.compareAtPriceIrr > data.priceIrr,
+  {
+    message: 'قیمت قبل از تخفیف باید بیشتر از قیمت فروش باشد.',
+    path: ['compareAtPriceIrr'],
+  },
+);
 
-export const updateProductSchema = createProductSchema.partial();
+export const updateProductSchema = z.object({
+  categoryId: z.number().int().positive().optional(),
+  title: z.string().trim().min(3, 'عنوان محصول حداقل ۳ کاراکتر باشد').max(180).optional(),
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]+$/, 'اسلاگ باید انگلیسی باشد')
+    .min(3)
+    .max(180)
+    .optional(),
+  summary: z.string().trim().min(10).max(400).optional(),
+  description: z.string().trim().min(20).max(10000).optional(),
+  productType: z.enum(PRODUCT_TYPES).optional(),
+  deliveryType: z.enum(DELIVERY_TYPES).optional(),
+  priceIrr: z.number().int().min(10_000).max(2_000_000_000).optional(),
+  compareAtPriceIrr: z.number().int().positive().nullable().optional(),
+  attributes: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string())])).optional(),
+  autoPayloadTemplate: z.string().trim().max(4000).optional(),
+  manualInstructions: z.string().trim().max(2000).optional(),
+});
 
 export const adminReviewProductSchema = z.object({
   status: z.enum(PRODUCT_STATUSES),
@@ -220,7 +249,9 @@ export const disputeResolveSchema = z.object({
 });
 
 export const refundRequestSchema = z.object({
-  reason: z.string().trim().min(10).max(1000),
+  reason: z.string().trim().min(10, 'دلیل بازپرداخت باید حداقل ۱۰ کاراکتر باشد').max(1000),
+  orderItemId: z.number().int().positive().optional(),
+  amountIrr: z.number().int().positive().optional(),
 });
 
 export const adminRefundActionSchema = z.object({
@@ -242,6 +273,25 @@ export const adminPayoutActionSchema = z.object({
 export const adminUpdateUserRoleSchema = z.object({
   role: z.enum(ROLE_CODES),
   isActive: z.boolean().optional(),
+});
+
+export const notificationPreferencesSchema = z.object({
+  emailOrderUpdates: z.boolean().optional(),
+  emailSellerUpdates: z.boolean().optional(),
+  emailSecurityAlerts: z.boolean().optional(),
+  smsOrderUpdates: z.boolean().optional(),
+  smsSecurityAlerts: z.boolean().optional(),
+  inAppEnabled: z.boolean().optional(),
+});
+
+export const emailVerificationConfirmSchema = z.object({
+  token: z.string().trim().min(16, 'توکن تأیید ایمیل نامعتبر است'),
+});
+
+export const sellerRestrictionSchema = z.object({
+  action: z.enum(['warn', 'restrict', 'suspend', 'reinstate']),
+  reason: z.string().trim().min(5, 'دلیل اقدام باید حداقل ۵ کاراکتر باشد').max(500),
+  expiresAt: z.string().datetime().nullable().optional(),
 });
 
 export type AttributeValidationError = { field: string; message: string };

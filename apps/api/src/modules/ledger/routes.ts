@@ -10,6 +10,7 @@ import { requireAuth, requirePermission, type ApiRequest } from '../auth/middlew
 import {
   adminReviewPayoutRequest,
   createSellerPayoutRequest,
+  generateFinancialReconciliationReport,
   listAllLedgerEntries,
 } from './service.ts';
 
@@ -20,6 +21,62 @@ ledgerRouter.get('/', requireAuth, requirePermission('admin:ledger_read'), async
     const limit = req.query.limit ? Number(req.query.limit) : 100;
     const entries = await listAllLedgerEntries(limit);
     sendSuccess(res, { entries });
+  } catch (err) {
+    next(err);
+  }
+});
+
+ledgerRouter.get('/reconciliation', requireAuth, requirePermission('admin:ledger_read'), async (_req, res, next) => {
+  try {
+    const report = await generateFinancialReconciliationReport();
+    sendSuccess(res, report);
+  } catch (err) {
+    next(err);
+  }
+});
+
+ledgerRouter.get('/export.csv', requireAuth, requirePermission('admin:ledger_read'), async (_req, res, next) => {
+  try {
+    const entries = await listAllLedgerEntries(500);
+    const escapeCsv = (val: unknown) => {
+      const s = String(val ?? '');
+      // Prevent CSV formula injection
+      const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const header = [
+      'entry_number',
+      'account_scope',
+      'seller_id',
+      'entry_type',
+      'direction',
+      'amount_irr',
+      'balance_after_irr',
+      'order_id',
+      'order_item_id',
+      'payout_request_id',
+      'description',
+      'created_at',
+    ].join(',');
+    const lines = entries.map((e) =>
+      [
+        escapeCsv(e.entryNumber),
+        escapeCsv(e.accountScope),
+        escapeCsv(e.sellerId),
+        escapeCsv(e.entryType),
+        escapeCsv(e.direction),
+        escapeCsv(e.amountIrr),
+        escapeCsv(e.balanceAfterIrr),
+        escapeCsv(e.orderId),
+        escapeCsv(e.orderItemId),
+        escapeCsv(e.payoutRequestId),
+        escapeCsv(e.description),
+        escapeCsv(e.createdAt instanceof Date ? e.createdAt.toISOString() : e.createdAt),
+      ].join(','),
+    );
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="rayan-ledger-export.csv"');
+    res.send(`\uFEFF${header}\n${lines.join('\n')}`);
   } catch (err) {
     next(err);
   }

@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { hasVerifiedFirebaseEmail } from '../apps/api/src/modules/auth/service.ts';
 import {
   decryptSensitiveText,
@@ -7,9 +7,38 @@ import {
   hashPassword,
   verifyPassword,
 } from '../apps/api/src/core/crypto.ts';
-import { calculateOrderItemFinancials } from '../apps/api/src/modules/ledger/service.ts';
+import { logStructured } from '../apps/api/src/core/logger.ts';
+import {
+  calculateOrderItemFinancials,
+  computePartialRefundSplit,
+} from '../apps/api/src/modules/ledger/service.ts';
+import { inspectZipArchiveBuffer } from '../apps/api/src/modules/storage/scanner.ts';
 import { validateUploadBuffer } from '../apps/api/src/modules/storage/service.ts';
 import { validateProductAttributesAgainstSchema } from '../packages/validation/index.ts';
+
+function buildMinimalZipBuffer(
+  entries: Array<{ name: string; compressedSize: number; uncompressedSize: number }>,
+): Buffer {
+  const cdChunks: Buffer[] = [];
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8');
+    const header = Buffer.alloc(46 + nameBuf.length);
+    header.writeUInt32LE(0x02014b50, 0); // Central directory file header signature
+    header.writeUInt32LE(entry.compressedSize, 20);
+    header.writeUInt32LE(entry.uncompressedSize, 24);
+    header.writeUInt16LE(nameBuf.length, 28);
+    nameBuf.copy(header, 46);
+    cdChunks.push(header);
+  }
+  const cdBuffer = Buffer.concat(cdChunks);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); // EOCD signature
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuffer.length, 12);
+  eocd.writeUInt32LE(0, 16); // Central directory starts at offset 0 for synthetic header test
+  return Buffer.concat([cdBuffer, eocd]);
+}
 
 describe('Security & Cryptography Unit Tests', () => {
   it('requires a verified, non-empty Firebase email before account linking', () => {
@@ -54,6 +83,66 @@ describe('Security & Cryptography Unit Tests', () => {
     });
     expect(result.ext).toBe('.pdf');
     expect(result.sha256).toHaveLength(64);
+  });
+
+  it('redacts sensitive secrets inside structured JSON logs', () => {
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      logStructured('info', 'unit.redaction', {
+        userId: 7,
+        password: 'plain-password',
+        sessionToken: 'secret-session',
+        nested: { apiKey: 'secret-api-key', safeField: 'visible' },
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      const parsed = JSON.parse(String(spy.mock.calls[0]?.[0]));
+      expect(parsed.userId).toBe(7);
+      expect(parsed.password).toBe('[REDACTED]');
+      expect(parsed.sessionToken).toBe('[REDACTED]');
+      expect(parsed.nested.apiKey).toBe('[REDACTED]');
+      expect(parsed.nested.safeField).toBe('visible');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('ZIP Archive Security Scanner Unit Tests', () => {
+  it('accepts safe ZIP central directory with normal compression ratio', () => {
+    const buf = buildMinimalZipBuffer([
+      { name: 'docs/manual.pdf', compressedSize: 50_000, uncompressedSize: 120_000 },
+      { name: 'assets/preview.png', compressedSize: 80_000, uncompressedSize: 85_000 },
+    ]);
+    const res = inspectZipArchiveBuffer(buf);
+    expect(res.valid).toBe(true);
+    expect(res.entryCount).toBe(2);
+  });
+
+  it('rejects path traversal inside ZIP archive entries', () => {
+    const buf = buildMinimalZipBuffer([
+      { name: '../../etc/passwd', compressedSize: 100, uncompressedSize: 200 },
+    ]);
+    const res = inspectZipArchiveBuffer(buf);
+    expect(res.valid).toBe(false);
+    expect(res.reason).toContain('مسیر ناامن');
+  });
+
+  it('rejects nested executable and script files inside ZIP archives', () => {
+    const buf = buildMinimalZipBuffer([
+      { name: 'installer/setup.exe', compressedSize: 10_000, uncompressedSize: 20_000 },
+    ]);
+    const res = inspectZipArchiveBuffer(buf);
+    expect(res.valid).toBe(false);
+    expect(res.reason).toContain('.exe');
+  });
+
+  it('rejects zip-bomb compression ratios', () => {
+    const buf = buildMinimalZipBuffer([
+      { name: 'huge.txt', compressedSize: 100, uncompressedSize: 20_000_000 },
+    ]);
+    const res = inspectZipArchiveBuffer(buf);
+    expect(res.valid).toBe(false);
+    expect(res.reason).toContain('Zip Bomb');
   });
 });
 
@@ -107,5 +196,33 @@ describe('Dynamic Category Attributes & Financial Math', () => {
     });
     expect(platformCalc.commissionAmountIrr).toBe(1_000_000);
     expect(platformCalc.sellerNetAmountIrr).toBe(0);
+  });
+
+  it('splits multi-step partial refunds with zero rounding drift', () => {
+    const lineTotalIrr = 1000;
+    const commissionAmountIrr = 333;
+    const sellerNetAmountIrr = 667;
+    const parts = [333, 333, 334];
+
+    let refunded = 0;
+    let totalPlatform = 0;
+    let totalSeller = 0;
+
+    for (const part of parts) {
+      const split = computePartialRefundSplit({
+        lineTotalIrr,
+        commissionAmountIrr,
+        sellerNetAmountIrr,
+        refundedAmountIrr: refunded,
+        refundAmountIrr: part,
+      });
+      expect(split.platformReversalIrr + split.sellerReversalIrr).toBe(part);
+      totalPlatform += split.platformReversalIrr;
+      totalSeller += split.sellerReversalIrr;
+      refunded += part;
+    }
+
+    expect(totalPlatform).toBe(commissionAmountIrr);
+    expect(totalSeller).toBe(sellerNetAmountIrr);
   });
 });

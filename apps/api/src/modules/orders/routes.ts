@@ -24,6 +24,7 @@ import { recordAuditLog } from '../../core/audit.ts';
 import { encryptSensitiveText } from '../../core/crypto.ts';
 import { AppError, sendSuccess } from '../../core/errors.ts';
 import { requireAuth, requirePermission, type ApiRequest } from '../auth/middleware.ts';
+import { createUserNotification, notifyAdmins } from '../notifications/service.ts';
 import {
   createOrderFromCart,
   generateFreshDownloadLinkForBuyer,
@@ -70,6 +71,17 @@ cartRouter.post('/', requireAuth, async (req: ApiRequest, res, next) => {
 
     if (!product || product.status !== 'approved') {
       throw new AppError(404, 'PRODUCT_NOT_AVAILABLE', 'محصول مورد نظر در دسترس نیست.');
+    }
+
+    if (!product.isPlatformOwned && product.sellerId) {
+      const [seller] = await db
+        .select({ status: sellers.status })
+        .from(sellers)
+        .where(eq(sellers.id, product.sellerId))
+        .limit(1);
+      if (!seller || seller.status !== 'approved') {
+        throw new AppError(400, 'SELLER_UNAVAILABLE', 'فروشگاه عرضه‌کننده این محصول در حال حاضر فعال نیست.');
+      }
     }
 
     const [saved] = await db
@@ -279,13 +291,41 @@ ordersRouter.post('/:id/refund', requireAuth, async (req: ApiRequest, res, next)
         throw new AppError(409, 'REFUND_ALREADY_PENDING', 'برای این سفارش یک درخواست بازپرداخت در انتظار بررسی وجود دارد.');
       }
 
+      let refundType: 'full' | 'partial_item' = 'full';
+      let orderItemId: number | null = null;
+      let refundAmountIrr = order.totalIrr;
+
+      if (parsed.orderItemId) {
+        const [item] = await tx
+          .select()
+          .from(orderItems)
+          .where(and(eq(orderItems.id, parsed.orderItemId), eq(orderItems.orderId, orderId)))
+          .limit(1);
+        if (!item) {
+          throw new AppError(404, 'ORDER_ITEM_NOT_FOUND', 'آیتم انتخاب‌شده در این سفارش یافت نشد.');
+        }
+        const remaining = item.lineTotalIrr - item.refundedAmountIrr;
+        if (remaining <= 0) {
+          throw new AppError(400, 'ITEM_ALREADY_REFUNDED', 'این آیتم قبلاً به‌طور کامل بازپرداخت شده است.');
+        }
+        const requestedAmount = parsed.amountIrr ?? remaining;
+        if (requestedAmount <= 0 || requestedAmount > remaining) {
+          throw new AppError(400, 'INVALID_REFUND_AMOUNT', 'مبلغ بازپرداخت جزئی باید بین ۱ تا مبلغ باقی‌مانده آیتم باشد.');
+        }
+        refundType = 'partial_item';
+        orderItemId = item.id;
+        refundAmountIrr = requestedAmount;
+      }
+
       const [refund] = await tx
         .insert(refundRequests)
         .values({
           orderId,
+          orderItemId,
+          refundType,
           requestedBy: req.auth!.user.id,
           reason: parsed.reason,
-          amountIrr: order.totalIrr,
+          amountIrr: refundAmountIrr,
           status: 'pending',
         })
         .returning();
@@ -397,6 +437,15 @@ ordersRouter.post(
         note: 'ارسال تحویل دستی توسط فروشنده',
       });
 
+      await createUserNotification({
+        userId: item.order.buyerId,
+        eventType: 'order.manual_fulfilled',
+        title: `سفارش ${item.order.orderNumber} تحویل داده شد`,
+        body: `فروشنده تحویل محصول «${item.item.productTitleSnapshot}» را ثبت کرد. لطفاً پس از بررسی، دریافت را تأیید کنید.`,
+        category: 'order',
+        metadata: { orderId: item.order.id, orderItemId: itemId },
+      });
+
       sendSuccess(res, { deliveryId: delivery.id, deliveryStatus: 'seller_submitted' });
     } catch (err) {
       next(err);
@@ -490,6 +539,13 @@ ordersRouter.post('/items/:itemId/dispute', requireAuth, async (req: ApiRequest,
       .update(orders)
       .set({ status: 'disputed', updatedAt: new Date() })
       .where(eq(orders.id, row.order.id));
+
+    await notifyAdmins({
+      eventType: 'dispute.opened',
+      title: `ثبت اختلاف جدید برای سفارش ${row.order.orderNumber}`,
+      body: `خریدار روی آیتم «${row.item.productTitleSnapshot}» اختلاف ثبت کرد: ${parsed.reason.slice(0, 120)}`,
+      metadata: { orderId: row.order.id, disputeId: dispute.id },
+    });
 
     sendSuccess(res, { dispute }, 201);
   } catch (err) {

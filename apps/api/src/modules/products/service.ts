@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import type { Request } from 'express';
 import {
   categories,
@@ -13,6 +13,8 @@ import { validateProductAttributesAgainstSchema } from '../../../../../packages/
 import { recordAuditLog } from '../../core/audit.ts';
 import { encryptSensitiveText, sha256Hex } from '../../core/crypto.ts';
 import { AppError } from '../../core/errors.ts';
+import { enqueueJob, QUEUE_NAMES } from '../jobs/queues.ts';
+import { scanBufferWithClamAv } from '../storage/scanner.ts';
 import { storePrivateAsset } from '../storage/service.ts';
 
 export async function listPublicProducts(filters: {
@@ -25,6 +27,7 @@ export async function listPublicProducts(filters: {
   sellerSlug?: string;
   includeAllStatuses?: boolean;
   dynamicAttrs?: Record<string, string>;
+  sort?: 'newest' | 'price_asc' | 'price_desc' | 'popular';
   page?: number;
   pageSize?: number;
 }) {
@@ -35,6 +38,13 @@ export async function listPublicProducts(filters: {
   const conditions = [];
   if (!filters.includeAllStatuses) {
     conditions.push(eq(products.status, 'approved'));
+    conditions.push(
+      or(
+        eq(products.isPlatformOwned, true),
+        isNull(products.sellerId),
+        eq(sellers.status, 'approved'),
+      ),
+    );
   }
   if (filters.productType) {
     conditions.push(eq(products.productType, filters.productType));
@@ -121,13 +131,23 @@ export async function listPublicProducts(filters: {
     .innerJoin(categories, eq(products.categoryId, categories.id))
     .leftJoin(sellers, eq(products.sellerId, sellers.id))
     .where(whereClause)
-    .orderBy(desc(products.createdAt))
+    .orderBy(
+      filters.sort === 'price_asc'
+        ? asc(products.priceIrr)
+        : filters.sort === 'price_desc'
+          ? desc(products.priceIrr)
+          : filters.sort === 'popular'
+            ? desc(products.salesCount)
+            : desc(products.createdAt),
+    )
     .limit(pageSize)
     .offset(offset);
 
   const [countRow] = await db
     .select({ total: sql<string>`count(*)` })
     .from(products)
+    .innerJoin(categories, eq(products.categoryId, categories.id))
+    .leftJoin(sellers, eq(products.sellerId, sellers.id))
     .where(whereClause);
 
   return {
@@ -324,6 +344,10 @@ export async function attachPrivateAssetToProduct(
     buffer,
   });
 
+  // Perform real ClamAV scan immediately; returns honest 'scan_unavailable' when CLAMAV_HOST is not set.
+  const scanOutcome = await scanBufferWithClamAv(buffer);
+  const now = new Date();
+
   const [asset] = await db
     .insert(productAssets)
     .values({
@@ -336,15 +360,34 @@ export async function attachPrivateAssetToProduct(
       storageDriver: stored.storageDriver,
       storageKey: stored.storageKey,
       isPublicPreview: false,
+      scanStatus: scanOutcome.status,
+      scanEngine: scanOutcome.engine,
+      scanSummary: scanOutcome.summary,
+      scannedAt: scanOutcome.status === 'scan_unavailable' ? null : now,
+      quarantinedAt: scanOutcome.status === 'infected' ? now : null,
     })
     .returning();
+
+  if (scanOutcome.status === 'scan_failed') {
+    await enqueueJob(
+      QUEUE_NAMES.FILE_SCAN,
+      'scan-asset',
+      { assetId: asset.id },
+      { jobId: `scan-asset-${asset.id}` },
+    );
+  }
 
   await recordAuditLog({
     actorUserId,
     action: 'product.asset_uploaded',
     targetType: 'product_asset',
     targetId: asset.id,
-    metadata: { productId, sizeBytes: asset.sizeBytes, storageDriver: asset.storageDriver },
+    metadata: {
+      productId,
+      sizeBytes: asset.sizeBytes,
+      storageDriver: asset.storageDriver,
+      scanStatus: asset.scanStatus,
+    },
     req,
   });
 
@@ -356,6 +399,10 @@ export async function attachPrivateAssetToProduct(
     sizeBytes: asset.sizeBytes,
     sha256: asset.sha256,
     storageDriver: asset.storageDriver,
+    scanStatus: asset.scanStatus,
+    scanEngine: asset.scanEngine,
+    scanSummary: asset.scanSummary,
+    quarantinedAt: asset.quarantinedAt,
     createdAt: asset.createdAt,
   };
 }

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, ne, sql } from 'drizzle-orm';
 import type { Request } from 'express';
 import { appConfig } from '../../../../../packages/config/index.ts';
 import {
@@ -27,9 +27,11 @@ import { AppError } from '../../core/errors.ts';
 import {
   calculateOrderItemFinancials,
   recordOrderSettlementInLedger,
+  recordPartialRefundReversalInLedger,
   recordRefundReversalInLedger,
   type LedgerTx,
 } from '../ledger/service.ts';
+import { createUserNotification, notifyAdmins } from '../notifications/service.ts';
 
 export async function createOrderFromCart(
   buyerId: number,
@@ -168,6 +170,8 @@ export async function createOrderFromCart(
     const subtotalIrr = lineCalculations.reduce((acc, item) => acc + item.calc.lineTotalIrr, 0);
     const orderNumber = `RDM-${Date.now().toString().slice(-8)}-${Math.floor(100 + Math.random() * 900)}`;
 
+    const expiresAt = new Date(Date.now() + appConfig.orderExpiryMinutes * 60 * 1000);
+
     const [order] = await tx
       .insert(orders)
       .values({
@@ -179,6 +183,7 @@ export async function createOrderFromCart(
         subtotalIrr,
         totalIrr: subtotalIrr,
         buyerNotes: input.buyerNotes || null,
+        expiresAt,
       })
       .returning();
 
@@ -565,6 +570,25 @@ export async function finalizeVerifiedOrderPayment(
       .where(eq(paymentTransactions.id, payment.id));
 
     return 'verified';
+  }).then(async (status) => {
+    if (status === 'verified') {
+      await createUserNotification({
+        userId: buyerId,
+        eventType: 'order.paid',
+        title: `پرداخت سفارش #${orderId} تأیید شد`,
+        body: 'پرداخت شما با موفقیت توسط درگاه تأیید شد و تحویل سفارش آغاز گردید.',
+        category: 'order',
+        metadata: { orderId },
+      });
+    } else if (status === 'duplicate_paid') {
+      await notifyAdmins({
+        eventType: 'payment.duplicate_detected',
+        title: `هشدار پرداخت تکراری برای سفارش #${orderId}`,
+        body: 'یک تراکنش موفق اضافی یا دیرهنگام پس از تغییر وضعیت سفارش ثبت شد. بررسی دستی مالی الزامی است.',
+        metadata: { orderId, paymentTransactionId },
+      });
+    }
+    return status;
   });
 }
 
@@ -790,28 +814,88 @@ export async function adminApproveRefund(
         .for('update');
     }
 
-    await recordRefundReversalInLedger(tx, {
-      orderId: order.id,
-      orderNumber: order.orderNumber,
-      items,
-    });
+    const isPartial = refund.refundType === 'partial_item' && refund.orderItemId !== null;
+    if (isPartial) {
+      const targetItem = items.find((i) => i.id === refund.orderItemId);
+      if (!targetItem) {
+        throw new AppError(404, 'ORDER_ITEM_NOT_FOUND', 'آیتم سفارش مرتبط با بازپرداخت جزئی یافت نشد.');
+      }
+      const remaining = targetItem.lineTotalIrr - targetItem.refundedAmountIrr;
+      if (refund.amountIrr > remaining) {
+        throw new AppError(409, 'REFUND_EXCEEDS_REMAINING', 'مبلغ بازپرداخت جزئی از مبلغ باقی‌مانده آیتم بیشتر است.');
+      }
 
-    await tx
-      .update(orders)
-      .set({
-        status: 'refunded',
-        paymentStatus: 'refunded',
-        updatedAt: new Date(),
-      })
-      .where(eq(orders.id, order.id));
+      await recordPartialRefundReversalInLedger(tx, {
+        refundId: refund.id,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        item: targetItem,
+        refundAmountIrr: refund.amountIrr,
+      });
 
-    await tx.insert(orderStatusHistory).values({
-      orderId: order.id,
-      fromStatus: order.status,
-      toStatus: 'refunded',
-      changedBy: reviewerId,
-      note: input.adminNote || 'تأیید بازپرداخت توسط مدیر',
-    });
+      await tx
+        .update(orderItems)
+        .set({
+          refundedAmountIrr: targetItem.refundedAmountIrr + refund.amountIrr,
+          deliveryStatus:
+            targetItem.refundedAmountIrr + refund.amountIrr >= targetItem.lineTotalIrr
+              ? 'cancelled'
+              : targetItem.deliveryStatus,
+        })
+        .where(eq(orderItems.id, targetItem.id));
+
+      const allRefunded = items.every((i) => {
+        const nextRefunded = i.id === targetItem.id ? i.refundedAmountIrr + refund.amountIrr : i.refundedAmountIrr;
+        return nextRefunded >= i.lineTotalIrr;
+      });
+
+      await tx
+        .update(orders)
+        .set({
+          status: allRefunded ? 'refunded' : 'completed',
+          paymentStatus: allRefunded ? 'refunded' : 'verified',
+          updatedAt: new Date(),
+        })
+        .where(eq(orders.id, order.id));
+
+      await tx.insert(orderStatusHistory).values({
+        orderId: order.id,
+        fromStatus: order.status,
+        toStatus: allRefunded ? 'refunded' : 'completed',
+        changedBy: reviewerId,
+        note: input.adminNote || `تأیید بازپرداخت جزئی به مبلغ ${refund.amountIrr.toLocaleString('fa-IR')} ریال`,
+      });
+    } else {
+      await recordRefundReversalInLedger(tx, {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        items,
+      });
+
+      for (const item of items) {
+        await tx
+          .update(orderItems)
+          .set({ refundedAmountIrr: item.lineTotalIrr, deliveryStatus: 'cancelled' })
+          .where(eq(orderItems.id, item.id));
+      }
+
+      await tx
+        .update(orders)
+        .set({
+          status: 'refunded',
+          paymentStatus: 'refunded',
+          updatedAt: new Date(),
+        })
+        .where(eq(orders.id, order.id));
+
+      await tx.insert(orderStatusHistory).values({
+        orderId: order.id,
+        fromStatus: order.status,
+        toStatus: 'refunded',
+        changedBy: reviewerId,
+        note: input.adminNote || 'تأیید بازپرداخت توسط مدیر',
+      });
+    }
 
     const [approved] = await tx
       .update(refundRequests)
@@ -827,6 +911,15 @@ export async function adminApproveRefund(
     return approved;
   });
 
+  await createUserNotification({
+    userId: updated.requestedBy,
+    eventType: `refund.${input.action}`,
+    title: input.action === 'approve' ? 'درخواست بازپرداخت تأیید شد' : 'درخواست بازپرداخت رد شد',
+    body: input.adminNote || `وضعیت درخواست بازپرداخت #${refundId}: ${updated.status}`,
+    category: 'order',
+    metadata: { refundId, orderId: updated.orderId, status: updated.status },
+  });
+
   await recordAuditLog({
     actorUserId: reviewerId,
     action: `refund.${input.action}`,
@@ -836,4 +929,86 @@ export async function adminApproveRefund(
   });
 
   return updated;
+}
+
+/**
+ * Cancels unpaid orders past expiresAt that have no active gateway session,
+ * safely releasing any reserved license keys back to available inventory.
+ */
+export async function expireStaleUnpaidOrders(): Promise<{
+  expiredOrderIds: number[];
+  releasedLicenseKeysCount: number;
+}> {
+  const now = new Date();
+  const candidates = await db
+    .select({ id: orders.id })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.status, 'pending_payment'),
+        eq(orders.paymentStatus, 'unpaid'),
+        lt(orders.expiresAt, now),
+      ),
+    )
+    .limit(100);
+
+  const expiredOrderIds: number[] = [];
+  let releasedLicenseKeysCount = 0;
+
+  for (const candidate of candidates) {
+    const result = await db.transaction(async (tx) => {
+      const [order] = await tx
+        .select()
+        .from(orders)
+        .where(eq(orders.id, candidate.id))
+        .limit(1)
+        .for('update');
+
+      if (!order || order.status !== 'pending_payment' || order.paymentStatus !== 'unpaid') {
+        return { expired: false, releasedKeys: 0 };
+      }
+
+      await tx
+        .update(orders)
+        .set({ status: 'cancelled', cancelledAt: now, updatedAt: now })
+        .where(eq(orders.id, order.id));
+
+      const items = await tx
+        .select({ id: orderItems.id })
+        .from(orderItems)
+        .where(eq(orderItems.orderId, order.id));
+
+      let releasedKeys = 0;
+      if (items.length > 0) {
+        const released = await tx
+          .update(licenseKeys)
+          .set({ status: 'available', orderItemId: null, reservedAt: null })
+          .where(
+            and(
+              inArray(licenseKeys.orderItemId, items.map((i) => i.id)),
+              eq(licenseKeys.status, 'reserved'),
+            ),
+          )
+          .returning({ id: licenseKeys.id });
+        releasedKeys = released.length;
+      }
+
+      await tx.insert(orderStatusHistory).values({
+        orderId: order.id,
+        fromStatus: 'pending_payment',
+        toStatus: 'cancelled',
+        changedBy: null,
+        note: 'لغو خودکار سفارش به دلیل پایان مهلت پرداخت',
+      });
+
+      return { expired: true, releasedKeys };
+    });
+
+    if (result.expired) {
+      expiredOrderIds.push(candidate.id);
+      releasedLicenseKeysCount += result.releasedKeys;
+    }
+  }
+
+  return { expiredOrderIds, releasedLicenseKeysCount };
 }

@@ -215,6 +215,30 @@ export const LEDGER_ENTRY_TYPES = [
 ] as const;
 export type LedgerEntryType = (typeof LEDGER_ENTRY_TYPES)[number];
 
+export const ASSET_SCAN_STATUSES = [
+  'pending_scan',
+  'clean',
+  'infected',
+  'scan_unavailable',
+  'scan_failed',
+] as const;
+export type AssetScanStatus = (typeof ASSET_SCAN_STATUSES)[number];
+
+export const REFUND_TYPES = ['full', 'partial_item'] as const;
+export type RefundType = (typeof REFUND_TYPES)[number];
+
+export const NOTIFICATION_CHANNELS = ['in_app', 'email', 'sms'] as const;
+export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
+
+export const NOTIFICATION_DELIVERY_STATUSES = [
+  'delivered',
+  'queued',
+  'sent',
+  'failed',
+  'skipped_unconfigured',
+] as const;
+export type NotificationDeliveryStatus = (typeof NOTIFICATION_DELIVERY_STATUSES)[number];
+
 export interface ApiErrorDetail {
   field?: string;
   message: string;

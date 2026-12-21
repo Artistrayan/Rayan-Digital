@@ -29,8 +29,14 @@ export const appConfig = {
   defaultCommissionBps: 1000, // 10.00%
   minPayoutAmountIrr: 500_000, // 500,000 IRR (50,000 Toman)
   maxUploadBytes: 50 * 1024 * 1024, // 50 MB
+  orderExpiryMinutes: Math.max(15, Number(process.env['ORDER_EXPIRY_MINUTES'] || 60)),
+  emailVerificationTtlHours: 24,
   privateStorageRoot: path.resolve(process.cwd(), '.private_storage'),
   platformAdminEmail: (process.env['PLATFORM_ADMIN_EMAIL'] || '').trim().toLowerCase(),
+  allowedOrigins: (process.env['ALLOWED_ORIGINS'] || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
   redisUrl: process.env['REDIS_URL'] || '',
   s3: {
     endpoint: process.env['S3_ENDPOINT'] || '',
@@ -43,6 +49,26 @@ export const appConfig = {
     provider: process.env['PAYMENT_GATEWAY_PROVIDER'] || '',
     merchantId: process.env['PAYMENT_MERCHANT_ID'] || '',
     callbackBaseUrl: process.env['PAYMENT_CALLBACK_BASE_URL'] || process.env['APP_URL'] || 'http://localhost:3000',
+  },
+  smtp: {
+    host: process.env['SMTP_HOST'] || '',
+    port: Number(process.env['SMTP_PORT'] || 587),
+    secure: process.env['SMTP_SECURE'] === 'true',
+    user: process.env['SMTP_USER'] || '',
+    pass: process.env['SMTP_PASS'] || '',
+    from: process.env['SMTP_FROM'] || '',
+  },
+  sms: {
+    provider: process.env['SMS_PROVIDER'] || '',
+    apiKey: process.env['SMS_API_KEY'] || '',
+    sender: process.env['SMS_SENDER'] || '',
+    baseUrl: process.env['SMS_BASE_URL'] || '',
+  },
+  clamav: {
+    host: process.env['CLAMAV_HOST'] || '',
+    port: Number(process.env['CLAMAV_PORT'] || 3310),
+    timeoutMs: Number(process.env['CLAMAV_TIMEOUT_MS'] || 10000),
+    requireCleanForDownload: process.env['REQUIRE_MALWARE_SCAN_FOR_DOWNLOAD'] === 'true',
   },
 } as const;
 

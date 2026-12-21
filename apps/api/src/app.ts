@@ -2,6 +2,7 @@ import cookieParser from 'cookie-parser';
 import express from 'express';
 import { appConfig } from '../../../packages/config/index.ts';
 import { AppError, errorHandler } from './core/errors.ts';
+import { requestContextMiddleware } from './core/logger.ts';
 import { createRateLimiter } from './core/rate-limit.ts';
 import { adminRouter } from './modules/admin/routes.ts';
 import { authRouter } from './modules/auth/routes.ts';
@@ -9,19 +10,55 @@ import { categoriesRouter } from './modules/categories/routes.ts';
 import { docsRouter } from './modules/docs/openapi.ts';
 import { healthRouter } from './modules/health/routes.ts';
 import { ledgerRouter } from './modules/ledger/routes.ts';
+import { notificationsRouter } from './modules/notifications/routes.ts';
 import { cartRouter, ordersRouter } from './modules/orders/routes.ts';
 import { paymentsRouter } from './modules/payments/routes.ts';
 import { productsRouter } from './modules/products/routes.ts';
 import { sellersRouter } from './modules/sellers/routes.ts';
 import { storageRouter } from './modules/storage/routes.ts';
 
+function buildAllowedOriginSet(): Set<string> {
+  const set = new Set<string>(appConfig.allowedOrigins);
+  if (appConfig.appUrl) {
+    try {
+      set.add(new URL(appConfig.appUrl).origin);
+    } catch {
+      // ignore invalid APP_URL format
+    }
+  }
+  return set;
+}
+
 export function createApiApp() {
   const app = express();
   app.set('trust proxy', 1);
 
-  app.use((_req, res, next) => {
+  const allowedOrigins = buildAllowedOriginSet();
+
+  app.use(requestContextMiddleware);
+
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type,Authorization,X-CSRF-Token,X-Requested-With,X-Request-Id',
+      );
+      res.setHeader('Vary', 'Origin');
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.status(origin && allowedOrigins.has(origin) ? 204 : 403).end();
+      return;
+    }
+
     next();
   });
 
@@ -39,6 +76,7 @@ export function createApiApp() {
 
   v1.use('/health', healthRouter);
   v1.use('/auth', authRouter);
+  v1.use('/notifications', notificationsRouter);
   v1.use('/sellers', sellersRouter);
   v1.use('/categories', categoriesRouter);
   v1.use('/products', productsRouter);

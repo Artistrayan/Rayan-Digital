@@ -68,6 +68,19 @@ services:
         done
         mc mb --ignore-existing "local/$S3_BUCKET"
 
+  clamav:
+    image: clamav/clamav:stable
+    container_name: rayan_clamav
+    profiles: ["security"]
+    restart: unless-stopped
+    volumes:
+      - clamav_data:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
   app:
     build:
       context: ..
@@ -85,6 +98,8 @@ services:
       NODE_ENV: production
       PORT: 3000
       APP_URL: ${APP_URL:?Set APP_URL in .env}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      ORDER_EXPIRY_MINUTES: ${ORDER_EXPIRY_MINUTES:-60}
       SQL_HOST: postgres
       SQL_PORT: 5432
       SQL_USER: ${SQL_USER:?Set SQL_USER in .env}
@@ -103,6 +118,23 @@ services:
       S3_BUCKET: ${S3_BUCKET:?Set S3_BUCKET in .env}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?Set S3_ACCESS_KEY_ID in .env}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?Set S3_SECRET_ACCESS_KEY in .env}
+      CLAMAV_HOST: ${CLAMAV_HOST:-}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
+      CLAMAV_TIMEOUT_MS: ${CLAMAV_TIMEOUT_MS:-10000}
+      REQUIRE_MALWARE_SCAN_FOR_DOWNLOAD: ${REQUIRE_MALWARE_SCAN_FOR_DOWNLOAD:-false}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMS_PROVIDER: ${SMS_PROVIDER:-}
+      SMS_API_KEY: ${SMS_API_KEY:-}
+      SMS_SENDER: ${SMS_SENDER:-}
+      SMS_BASE_URL: ${SMS_BASE_URL:-}
+      PAYMENT_GATEWAY_PROVIDER: ${PAYMENT_GATEWAY_PROVIDER:-}
+      PAYMENT_MERCHANT_ID: ${PAYMENT_MERCHANT_ID:-}
+      PAYMENT_CALLBACK_BASE_URL: ${PAYMENT_CALLBACK_BASE_URL:-}
     ports:
       - "${APP_PUBLISHED_PORT:-3000}:3000"
 
@@ -110,3 +142,4 @@ volumes:
   postgres_data:
   redis_data:
   minio_data:
+  clamav_data:

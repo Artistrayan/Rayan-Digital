@@ -269,9 +269,17 @@ export const productAssets = pgTable(
     storageDriver: text('storage_driver').notNull(),
     storageKey: text('storage_key').notNull().unique(),
     isPublicPreview: boolean('is_public_preview').notNull().default(false),
+    scanStatus: text('scan_status').notNull().default('pending_scan'),
+    scanEngine: text('scan_engine'),
+    scanSummary: text('scan_summary'),
+    scannedAt: timestamp('scanned_at'),
+    quarantinedAt: timestamp('quarantined_at'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
-  (table) => [index('product_assets_product_idx').on(table.productId)],
+  (table) => [
+    index('product_assets_product_idx').on(table.productId),
+    index('product_assets_scan_status_idx').on(table.scanStatus),
+  ],
 );
 
 export const licenseKeys = pgTable(
@@ -330,6 +338,7 @@ export const orders = pgTable(
     buyerNotes: text('buyer_notes'),
     paidAt: timestamp('paid_at'),
     cancelledAt: timestamp('cancelled_at'),
+    expiresAt: timestamp('expires_at'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
     updatedAt: timestamp('updated_at').notNull().defaultNow(),
   },
@@ -337,6 +346,7 @@ export const orders = pgTable(
     index('orders_buyer_id_idx').on(table.buyerId),
     index('orders_status_idx').on(table.status),
     index('orders_created_at_idx').on(table.createdAt),
+    index('orders_unpaid_expires_idx').on(table.status, table.expiresAt),
   ],
 );
 
@@ -363,6 +373,7 @@ export const orderItems = pgTable(
     commissionBpsSnapshot: integer('commission_bps_snapshot').notNull(),
     commissionAmountIrr: bigint('commission_amount_irr', { mode: 'number' }).notNull(),
     sellerNetAmountIrr: bigint('seller_net_amount_irr', { mode: 'number' }).notNull(),
+    refundedAmountIrr: bigint('refunded_amount_irr', { mode: 'number' }).notNull().default(0),
     deliveryStatus: text('delivery_status').notNull().default('pending'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
@@ -477,6 +488,8 @@ export const refundRequests = pgTable(
     orderId: integer('order_id')
       .notNull()
       .references(() => orders.id, { onDelete: 'cascade' }),
+    orderItemId: integer('order_item_id').references(() => orderItems.id, { onDelete: 'set null' }),
+    refundType: text('refund_type').notNull().default('full'),
     requestedBy: integer('requested_by')
       .notNull()
       .references(() => users.id, { onDelete: 'restrict' }),
@@ -492,6 +505,77 @@ export const refundRequests = pgTable(
     index('refund_requests_order_idx').on(table.orderId),
     index('refund_requests_status_idx').on(table.status),
   ],
+);
+
+// 5b. Communications, Email Verification & Seller Governance
+export const emailVerificationTokens = pgTable(
+  'email_verification_tokens',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at').notNull(),
+    usedAt: timestamp('used_at'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => [index('email_verification_tokens_user_idx').on(table.userId)],
+);
+
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    channel: text('channel').notNull().default('in_app'),
+    eventType: text('event_type').notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().default({}),
+    deliveryStatus: text('delivery_status').notNull().default('delivered'),
+    deliveryError: text('delivery_error'),
+    readAt: timestamp('read_at'),
+    sentAt: timestamp('sent_at'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    index('notifications_user_created_idx').on(table.userId, table.createdAt),
+    index('notifications_user_read_idx').on(table.userId, table.readAt),
+  ],
+);
+
+export const notificationPreferences = pgTable('notification_preferences', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .notNull()
+    .unique()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  emailOrderUpdates: boolean('email_order_updates').notNull().default(true),
+  emailSellerUpdates: boolean('email_seller_updates').notNull().default(true),
+  emailSecurityAlerts: boolean('email_security_alerts').notNull().default(true),
+  smsOrderUpdates: boolean('sms_order_updates').notNull().default(false),
+  smsSecurityAlerts: boolean('sms_security_alerts').notNull().default(false),
+  inAppEnabled: boolean('in_app_enabled').notNull().default(true),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+});
+
+export const sellerRestrictions = pgTable(
+  'seller_restrictions',
+  {
+    id: serial('id').primaryKey(),
+    sellerId: integer('seller_id')
+      .notNull()
+      .references(() => sellers.id, { onDelete: 'cascade' }),
+    action: text('action').notNull(),
+    reason: text('reason').notNull(),
+    imposedBy: integer('imposed_by').references(() => users.id, { onDelete: 'set null' }),
+    expiresAt: timestamp('expires_at'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => [index('seller_restrictions_seller_idx').on(table.sellerId)],
 );
 
 // 6. Immutable Financial Ledger & Seller Payouts

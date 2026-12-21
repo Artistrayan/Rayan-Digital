@@ -5,6 +5,9 @@ import { appConfig } from '../../../../../packages/config/index.ts';
 import {
   db,
   ledgerEntries,
+  orderItems,
+  orders,
+  paymentTransactions,
   payoutRequests,
   sellers,
 } from '../../../../../packages/database/index.ts';
@@ -296,6 +299,111 @@ export async function recordRefundReversalInLedger(
   }
 }
 
+export function computePartialRefundSplit(params: {
+  lineTotalIrr: number;
+  commissionAmountIrr: number;
+  sellerNetAmountIrr: number;
+  refundedAmountIrr: number;
+  refundAmountIrr: number;
+}): { platformReversalIrr: number; sellerReversalIrr: number } {
+  const lineTotal = Math.max(1, params.lineTotalIrr);
+  const clampedRefund = Math.max(0, Math.min(params.refundAmountIrr, Math.max(0, lineTotal - params.refundedAmountIrr)));
+  const priorCommissionReversed = Math.floor((params.commissionAmountIrr * params.refundedAmountIrr) / lineTotal);
+  const nextRefundedTotal = params.refundedAmountIrr + clampedRefund;
+  const targetCommissionReversed =
+    nextRefundedTotal >= lineTotal
+      ? params.commissionAmountIrr
+      : Math.floor((params.commissionAmountIrr * nextRefundedTotal) / lineTotal);
+
+  const rawCommissionPart = targetCommissionReversed - priorCommissionReversed;
+  const clampedCommission = Math.min(clampedRefund, Math.max(0, rawCommissionPart));
+  const sellerPart = clampedRefund - clampedCommission;
+
+  return {
+    platformReversalIrr: clampedCommission,
+    sellerReversalIrr: sellerPart,
+  };
+}
+
+export async function recordPartialRefundReversalInLedger(
+  tx: LedgerTx,
+  params: {
+    refundId: number;
+    orderId: number;
+    orderNumber: string;
+    item: {
+      id: number;
+      sellerId: number | null;
+      isPlatformOwned: boolean;
+      lineTotalIrr: number;
+      commissionAmountIrr: number;
+      sellerNetAmountIrr: number;
+      refundedAmountIrr: number;
+    };
+    refundAmountIrr: number;
+  },
+): Promise<{ platformReversalIrr: number; sellerReversalIrr: number }> {
+  const accounts: LedgerAccountLock[] = [{ accountScope: 'platform', sellerId: null }];
+  if (!params.item.isPlatformOwned && params.item.sellerId !== null) {
+    accounts.push({ accountScope: 'seller', sellerId: params.item.sellerId });
+  }
+  await lockLedgerAccountsInTx(tx, accounts);
+
+  if (params.item.isPlatformOwned || !params.item.sellerId) {
+    await appendImmutableLedgerEntry(tx, {
+      sellerId: null,
+      accountScope: 'platform',
+      entryType: 'refund_debit',
+      direction: 'debit',
+      amountIrr: params.refundAmountIrr,
+      orderId: params.orderId,
+      orderItemId: params.item.id,
+      idempotencyKey: `partial_refund:${params.refundId}:item:${params.item.id}:platform_direct`,
+      description: `بازپرداخت جزئی سفارش مستقیم ${params.orderNumber}`,
+    });
+    return { platformReversalIrr: params.refundAmountIrr, sellerReversalIrr: 0 };
+  }
+
+  // Cumulative proportional integer split guaranteeing zero rounding drift
+  const { platformReversalIrr: clampedCommission, sellerReversalIrr: sellerPart } =
+    computePartialRefundSplit({
+      lineTotalIrr: params.item.lineTotalIrr,
+      commissionAmountIrr: params.item.commissionAmountIrr,
+      sellerNetAmountIrr: params.item.sellerNetAmountIrr,
+      refundedAmountIrr: params.item.refundedAmountIrr,
+      refundAmountIrr: params.refundAmountIrr,
+    });
+
+  if (clampedCommission > 0) {
+    await appendImmutableLedgerEntry(tx, {
+      sellerId: null,
+      accountScope: 'platform',
+      entryType: 'refund_debit',
+      direction: 'debit',
+      amountIrr: clampedCommission,
+      orderId: params.orderId,
+      orderItemId: params.item.id,
+      idempotencyKey: `partial_refund:${params.refundId}:item:${params.item.id}:commission`,
+      description: `برگشت جزئی کمیسیون پلتفرم بابت بازپرداخت ${params.orderNumber}`,
+    });
+  }
+  if (sellerPart > 0) {
+    await appendImmutableLedgerEntry(tx, {
+      sellerId: params.item.sellerId,
+      accountScope: 'seller',
+      entryType: 'refund_debit',
+      direction: 'debit',
+      amountIrr: sellerPart,
+      orderId: params.orderId,
+      orderItemId: params.item.id,
+      idempotencyKey: `partial_refund:${params.refundId}:item:${params.item.id}:seller_net`,
+      description: `کسر جزئی از موجودی فروشنده بابت بازپرداخت ${params.orderNumber}`,
+    });
+  }
+
+  return { platformReversalIrr: clampedCommission, sellerReversalIrr: sellerPart };
+}
+
 export async function createSellerPayoutRequest(
   userId: number,
   input: { amountIrr: number; idempotencyKey: string },
@@ -508,5 +616,106 @@ export async function listAllLedgerEntries(limit = 100) {
     .select()
     .from(ledgerEntries)
     .orderBy(desc(ledgerEntries.createdAt))
-    .limit(Math.min(200, limit));
+    .limit(Math.min(500, Math.max(1, limit)));
+}
+
+export async function generateFinancialReconciliationReport() {
+  const [ledgerAggRows, allSellers, orderTotals, duplicatePaymentsRow, payoutsByStatus] = await Promise.all([
+    db
+      .select({
+        accountScope: ledgerEntries.accountScope,
+        sellerId: ledgerEntries.sellerId,
+        credits: sql<string>`COALESCE(SUM(CASE WHEN ${ledgerEntries.direction} = 'credit' THEN ${ledgerEntries.amountIrr} ELSE 0 END), 0)`,
+        debits: sql<string>`COALESCE(SUM(CASE WHEN ${ledgerEntries.direction} = 'debit' THEN ${ledgerEntries.amountIrr} ELSE 0 END), 0)`,
+        entryCount: sql<string>`count(*)`,
+        latestId: sql<string>`MAX(${ledgerEntries.id})`,
+      })
+      .from(ledgerEntries)
+      .groupBy(ledgerEntries.accountScope, ledgerEntries.sellerId),
+    db.select({ id: sellers.id, shopName: sellers.shopName, shopSlug: sellers.shopSlug }).from(sellers),
+    db
+      .select({
+        grossVerifiedIrr: sql<string>`COALESCE(SUM(CASE WHEN ${orders.paymentStatus} IN ('verified', 'refunded') THEN ${orderItems.lineTotalIrr} ELSE 0 END), 0)`,
+        commissionVerifiedIrr: sql<string>`COALESCE(SUM(CASE WHEN ${orders.paymentStatus} IN ('verified', 'refunded') THEN ${orderItems.commissionAmountIrr} ELSE 0 END), 0)`,
+        sellerNetVerifiedIrr: sql<string>`COALESCE(SUM(CASE WHEN ${orders.paymentStatus} IN ('verified', 'refunded') THEN ${orderItems.sellerNetAmountIrr} ELSE 0 END), 0)`,
+      })
+      .from(orderItems)
+      .innerJoin(orders, eq(orderItems.orderId, orders.id)),
+    db
+      .select({
+        count: sql<string>`count(*)`,
+        totalIrr: sql<string>`COALESCE(SUM(${paymentTransactions.amountIrr}), 0)`,
+      })
+      .from(paymentTransactions)
+      .where(eq(paymentTransactions.status, 'duplicate_paid')),
+    db
+      .select({
+        status: payoutRequests.status,
+        count: sql<string>`count(*)`,
+        totalIrr: sql<string>`COALESCE(SUM(${payoutRequests.amountIrr}), 0)`,
+      })
+      .from(payoutRequests)
+      .groupBy(payoutRequests.status),
+  ]);
+
+  const sellerMap = new Map(allSellers.map((s) => [s.id, s]));
+  const discrepancies: Array<{ account: string; computedBalanceIrr: number; latestBalanceAfterIrr: number; diffIrr: number }> = [];
+  const accounts = [];
+
+  for (const row of ledgerAggRows) {
+    const credits = Number(row.credits);
+    const debits = Number(row.debits);
+    const computedBalanceIrr = credits - debits;
+    const latestId = Number(row.latestId);
+    const [latestEntry] = latestId
+      ? await db
+          .select({ balanceAfterIrr: ledgerEntries.balanceAfterIrr })
+          .from(ledgerEntries)
+          .where(eq(ledgerEntries.id, latestId))
+          .limit(1)
+      : [];
+    const latestBalanceAfterIrr = latestEntry ? Number(latestEntry.balanceAfterIrr) : 0;
+    const diffIrr = computedBalanceIrr - latestBalanceAfterIrr;
+    const label =
+      row.accountScope === 'platform'
+        ? 'platform'
+        : `seller:${row.sellerId} (${sellerMap.get(row.sellerId || -1)?.shopName || 'unknown'})`;
+
+    if (diffIrr !== 0) {
+      discrepancies.push({ account: label, computedBalanceIrr, latestBalanceAfterIrr, diffIrr });
+    }
+
+    accounts.push({
+      accountScope: row.accountScope,
+      sellerId: row.sellerId,
+      label,
+      creditsIrr: credits,
+      debitsIrr: debits,
+      computedBalanceIrr,
+      latestBalanceAfterIrr,
+      balanced: diffIrr === 0,
+      entryCount: Number(row.entryCount),
+    });
+  }
+
+  return {
+    generatedAt: new Date().toISOString(),
+    healthy: discrepancies.length === 0,
+    discrepancies,
+    accounts,
+    orderTotals: {
+      grossVerifiedIrr: Number(orderTotals[0]?.grossVerifiedIrr || 0),
+      commissionVerifiedIrr: Number(orderTotals[0]?.commissionVerifiedIrr || 0),
+      sellerNetVerifiedIrr: Number(orderTotals[0]?.sellerNetVerifiedIrr || 0),
+    },
+    duplicatePayments: {
+      count: Number(duplicatePaymentsRow[0]?.count || 0),
+      totalIrr: Number(duplicatePaymentsRow[0]?.totalIrr || 0),
+    },
+    payoutsByStatus: payoutsByStatus.map((p) => ({
+      status: p.status,
+      count: Number(p.count),
+      totalIrr: Number(p.totalIrr),
+    })),
+  };
 }
