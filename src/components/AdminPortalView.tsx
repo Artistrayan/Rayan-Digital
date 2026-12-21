@@ -16,6 +16,9 @@ interface ReconciliationTransaction {
 
 interface DuplicatePaymentTransaction extends ReconciliationTransaction {
   referenceId: string | null;
+  manualReviewStatus: string;
+  manualReviewNote: string | null;
+  manualReviewedAt: string | null;
 }
 
 interface OverviewMetrics {
@@ -40,6 +43,8 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
   const [duplicatePayments, setDuplicatePayments] = useState<DuplicatePaymentTransaction[]>([]);
   const [reconciliationBusyId, setReconciliationBusyId] = useState<number | null>(null);
   const [reconciliationLoading, setReconciliationLoading] = useState(false);
+  const [duplicateReviewNotes, setDuplicateReviewNotes] = useState<Record<number, string>>({});
+
 
   // Create Category form
   const [catNameFa, setCatNameFa] = useState('');
@@ -84,6 +89,33 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
       setError(err instanceof ApiClientError ? err.message : 'خطا در دریافت وضعیت تطبیق پرداخت‌ها.');
     } finally {
       setReconciliationLoading(false);
+    }
+  };
+
+  const reviewDuplicatePayment = async (
+    id: number,
+    status: 'in_review' | 'refund_follow_up' | 'resolved' | 'closed_no_refund',
+  ) => {
+    const reviewNote = duplicateReviewNotes[id]?.trim() ?? '';
+    if (reviewNote.length < 5) {
+      setError('برای ثبت نتیجه بررسی، یادداشت حداقل ۵ کاراکتری وارد کنید.');
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setReconciliationBusyId(id);
+    try {
+      await apiRequest(`/payments/duplicate-payments/${id}/review`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, reviewNote }),
+      });
+      setNotice(`نتیجه بررسی پرداخت تکراری شماره ${id} ثبت شد.`);
+      setDuplicateReviewNotes((current) => ({ ...current, [id]: '' }));
+      await loadPaymentReconciliation();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'خطا در ثبت نتیجه بررسی پرداخت تکراری.');
+    } finally {
+      setReconciliationBusyId(null);
     }
   };
 
@@ -262,13 +294,71 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
                         <span>مرجع: {payment.referenceId || 'ثبت نشده'}</span>
                         <span>وضعیت سفارش: {payment.orderStatus}</span>
                         <span>وضعیت پرداخت: {payment.orderPaymentStatus}</span>
+                        <span>وضعیت بررسی: {payment.manualReviewStatus}</span>
+                        {payment.manualReviewedAt && (
+                          <span>آخرین بررسی: {new Date(payment.manualReviewedAt).toLocaleString('fa-IR')}</span>
+                        )}
                       </div>
+                      {payment.manualReviewNote && (
+                        <p className="rounded bg-slate-50 p-2 leading-5 text-slate-700">
+                          یادداشت قبلی: {payment.manualReviewNote}
+                        </p>
+                      )}
+                      {!['resolved', 'closed_no_refund'].includes(payment.manualReviewStatus) && (
+                        <div className="space-y-2 border-t border-slate-100 pt-2">
+                          <textarea
+                            value={duplicateReviewNotes[payment.id] ?? ''}
+                            onChange={(event) => setDuplicateReviewNotes((current) => ({
+                              ...current,
+                              [payment.id]: event.target.value,
+                            }))}
+                            rows={2}
+                            maxLength={1000}
+                            placeholder="یادداشت بررسی (حداقل ۵ کاراکتر)"
+                            className="w-full rounded-lg border border-slate-300 p-2 text-xs"
+                          />
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={reconciliationBusyId !== null}
+                              onClick={() => reviewDuplicatePayment(payment.id, 'in_review')}
+                              className="rounded border border-slate-300 px-2.5 py-1.5 text-xs disabled:opacity-50"
+                            >
+                              در حال بررسی
+                            </button>
+                            <button
+                              type="button"
+                              disabled={reconciliationBusyId !== null}
+                              onClick={() => reviewDuplicatePayment(payment.id, 'refund_follow_up')}
+                              className="rounded border border-amber-300 px-2.5 py-1.5 text-xs text-amber-800 disabled:opacity-50"
+                            >
+                              پیگیری بازپرداخت
+                            </button>
+                            <button
+                              type="button"
+                              disabled={reconciliationBusyId !== null}
+                              onClick={() => reviewDuplicatePayment(payment.id, 'resolved')}
+                              className="rounded bg-slate-900 px-2.5 py-1.5 text-xs text-white disabled:opacity-50"
+                            >
+                              بستن پرونده
+                            </button>
+                            <button
+                              type="button"
+                              disabled={reconciliationBusyId !== null}
+                              onClick={() => reviewDuplicatePayment(payment.id, 'closed_no_refund')}
+                              className="rounded border border-slate-300 px-2.5 py-1.5 text-xs disabled:opacity-50"
+                            >
+                              بستن بدون بازپرداخت
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
               )}
               <p className="text-[11px] leading-5 text-slate-500">
-                این فهرست صرفاً برای بررسی و پیگیری است؛ بازپرداخت خودکار انجام نمی‌شود.
+                ثبت پیگیری و نتیجه بررسی در سوابق ذخیره می‌شود؛ انتخاب «پیگیری بازپرداخت» به‌معنای اجرای انتقال وجه نیست.
               </p>
             </div>
           </div>
