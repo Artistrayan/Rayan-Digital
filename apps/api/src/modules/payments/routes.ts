@@ -1,5 +1,6 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
-import { and, desc, eq, lt, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt, ne, sql } from 'drizzle-orm';
 import { appConfig } from '../../../../../packages/config/index.ts';
 import {
   db,
@@ -336,10 +337,10 @@ paymentsRouter.post('/initiate', requireAuth, async (req: ApiRequest, res, next)
     const adapter = getPaymentProviderAdapter();
     const callbackUrl = `${appConfig.payment.callbackBaseUrl.replace(/\/+$/, '')}/api/v1/payments/callback`;
 
-    // Serialize requests that reuse the same idempotency key, even when they
-    // target different orders. The order row then serializes distinct keys for
-    // the same order. Both locks are transaction-scoped and released on failure.
-    const result = await db.transaction(async (tx) => {
+    // Reserve a short-lived initiation slot under the order row lock, commit
+    // immediately, and call the external gateway HTTP API outside any DB lock
+    // so slow gateways never pin database connections or row locks.
+    const reservation = await db.transaction(async (tx) => {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtextextended(${parsed.idempotencyKey}, 0))`,
       );
@@ -375,16 +376,16 @@ paymentsRouter.post('/initiate', requireAuth, async (req: ApiRequest, res, next)
             'این کلید پرداخت قبلاً برای سفارش یا حساب دیگری استفاده شده است.',
           );
         }
-        return { transaction: existing, redirectUrl: null, created: false };
+        return { mode: 'existing' as const, transaction: existing };
       }
 
       const [pendingTransaction] = await tx
-        .select()
+        .select({ id: paymentTransactions.id })
         .from(paymentTransactions)
         .where(
           and(
             eq(paymentTransactions.orderId, order.id),
-            eq(paymentTransactions.status, 'initiated'),
+            inArray(paymentTransactions.status, ['initiated', 'creating_session']),
           ),
         )
         .limit(1);
@@ -397,44 +398,86 @@ paymentsRouter.post('/initiate', requireAuth, async (req: ApiRequest, res, next)
         );
       }
 
-      // Keep the order lock until the provider authority and local transaction
-      // are committed. This prevents parallel requests with different keys from
-      // opening multiple gateway sessions for one order.
-      const gatewayResult = await adapter.initiatePayment({
-        orderId: order.id,
-        orderNumber: order.orderNumber,
-        amountIrr: order.totalIrr,
-        callbackUrl,
-        description: `پرداخت سفارش ${order.orderNumber} در Rayan Digital Market`,
-        buyerEmail: req.auth!.user.email,
-        buyerPhone: req.auth!.user.phone,
-      });
-
-      const [transaction] = await tx
+      const [placeholder] = await tx
         .insert(paymentTransactions)
         .values({
           orderId: order.id,
           userId: req.auth!.user.id,
+          provider: adapter.providerName,
+          authority: `pending:${crypto.randomUUID()}`,
+          amountIrr: order.totalIrr,
+          status: 'creating_session',
+          idempotencyKey: parsed.idempotencyKey,
+        })
+        .returning();
+
+      return { mode: 'reserved' as const, order, placeholder };
+    });
+
+    if (reservation.mode === 'existing') {
+      sendSuccess(res, { transaction: reservation.transaction });
+      return;
+    }
+
+    let gatewayResult;
+    try {
+      gatewayResult = await adapter.initiatePayment({
+        orderId: reservation.order.id,
+        orderNumber: reservation.order.orderNumber,
+        amountIrr: reservation.order.totalIrr,
+        callbackUrl,
+        description: `پرداخت سفارش ${reservation.order.orderNumber} در Rayan Digital Market`,
+        buyerEmail: req.auth!.user.email,
+        buyerPhone: req.auth!.user.phone,
+      });
+    } catch (gatewayError) {
+      await db
+        .update(paymentTransactions)
+        .set({
+          status: 'initiate_failed',
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(paymentTransactions.id, reservation.placeholder.id),
+            eq(paymentTransactions.status, 'creating_session'),
+          ),
+        )
+        .catch(() => {});
+      throw gatewayError;
+    }
+
+    const transaction = await db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(paymentTransactions)
+        .set({
           provider: gatewayResult.provider,
           authority: gatewayResult.authority,
-          amountIrr: order.totalIrr,
           status: 'initiated',
-          idempotencyKey: parsed.idempotencyKey,
           rawGatewayResponse: gatewayResult.rawResponse,
+          updatedAt: new Date(),
         })
+        .where(eq(paymentTransactions.id, reservation.placeholder.id))
         .returning();
 
       await tx
         .update(orders)
         .set({ paymentStatus: 'pending_gateway', updatedAt: new Date() })
-        .where(eq(orders.id, order.id));
+        .where(
+          and(
+            eq(orders.id, reservation.order.id),
+            ne(orders.paymentStatus, 'verified'),
+          ),
+        );
 
-      return {
-        transaction,
-        redirectUrl: gatewayResult.redirectUrl,
-        created: true,
-      };
+      return updated;
     });
+
+    const result = {
+      transaction,
+      redirectUrl: gatewayResult.redirectUrl,
+      created: true,
+    };
 
     if (result.created) {
       await recordAuditLog({
@@ -475,30 +518,23 @@ paymentsRouter.post('/callback', async (req, res, next) => {
     }
 
     if (parsed.status.toUpperCase() !== 'OK') {
-      const [failedTx] = await db
-        .update(paymentTransactions)
-        .set({ status: 'failed', updatedAt: new Date() })
-        .where(
-          and(
-            eq(paymentTransactions.id, txRecord.id),
-            ne(paymentTransactions.status, 'verified'),
-          ),
-        )
-        .returning({ id: paymentTransactions.id });
+      // Do not trust an unauthenticated callback status to mark an active
+      // payment or order as failed. Keep the transaction reconcilable until
+      // confirmed directly with the gateway or expired by policy.
+      await recordAuditLog({
+        actorUserId: null,
+        action: 'payment.callback_non_ok_ignored',
+        targetType: 'payment_transaction',
+        targetId: txRecord.id,
+        metadata: { orderId: txRecord.orderId, reportedStatus: parsed.status },
+        req,
+      });
 
-      if (failedTx) {
-        await db
-          .update(orders)
-          .set({ paymentStatus: 'failed', updatedAt: new Date() })
-          .where(
-            and(
-              eq(orders.id, txRecord.orderId),
-              ne(orders.paymentStatus, 'verified'),
-            ),
-          );
-      }
-
-      sendSuccess(res, { verified: false, orderId: txRecord.orderId });
+      sendSuccess(res, {
+        verified: false,
+        pendingVerification: true,
+        orderId: txRecord.orderId,
+      });
       return;
     }
 

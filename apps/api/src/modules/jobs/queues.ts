@@ -26,6 +26,7 @@ function getBullConnection(): Redis | null {
   if (!isQueueConfigured()) return null;
   if (!bullConnection) {
     bullConnection = new Redis(appConfig.redisUrl, {
+      ...(process.env['REDIS_PASSWORD'] ? { password: process.env['REDIS_PASSWORD'] } : {}),
       maxRetriesPerRequest: null,
       enableReadyCheck: false,
       lazyConnect: true,

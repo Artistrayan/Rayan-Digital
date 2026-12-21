@@ -16,6 +16,7 @@ import { recordAuditLog } from '../../core/audit.ts';
 import { generateOpaqueToken, hashPassword, sha256Hex, verifyPassword } from '../../core/crypto.ts';
 import { AppError } from '../../core/errors.ts';
 import { assignRoleToUser, ensureRbacSeeded, getUserPermissions } from '../rbac/service.ts';
+import { sendRealEmail } from '../notifications/service.ts';
 
 export interface AuthenticatedContext {
   user: {
@@ -224,17 +225,28 @@ export async function exchangeFirebaseToken(idToken: string, req: Request) {
 
   let userRow: typeof users.$inferSelect;
   if (existingByEmail) {
-    const [updated] = await db
-      .update(users)
-      .set({
-        uid: decoded.uid,
-        emailVerified: Boolean(decoded.email_verified),
-        lastLoginAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(users.id, existingByEmail.id))
-      .returning();
-    userRow = updated;
+    const clearUnverifiedPassword = Boolean(!existingByEmail.emailVerified && existingByEmail.passwordHash);
+    userRow = await db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(users)
+        .set({
+          uid: decoded.uid,
+          emailVerified: true,
+          ...(clearUnverifiedPassword ? { passwordHash: null } : {}),
+          lastLoginAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(users.id, existingByEmail.id))
+        .returning();
+
+      if (clearUnverifiedPassword) {
+        await tx
+          .update(sessions)
+          .set({ revokedAt: new Date() })
+          .where(and(eq(sessions.userId, existingByEmail.id), isNull(sessions.revokedAt)));
+      }
+      return updated;
+    });
   } else {
     const [inserted] = await db
       .insert(users)
@@ -325,28 +337,63 @@ export async function resolveSessionFromToken(rawToken: string): Promise<Authent
 
 export async function resolveFirebaseBearer(idToken: string): Promise<AuthenticatedContext | null> {
   try {
+    await ensureRbacSeeded();
     const decoded = await verifyFirebaseIdToken(idToken);
     if (!hasVerifiedFirebaseEmail(decoded)) return null;
 
     const email = decoded.email.toLowerCase().trim();
     const fullName = decoded.name?.trim() || email.split('@')[0] || 'کاربر';
 
-    const [userRow] = await db
-      .insert(users)
-      .values({
-        uid: decoded.uid,
-        email,
-        fullName,
-        roleCode: 'customer',
-        emailVerified: Boolean(decoded.email_verified),
-        isActive: true,
-        lastLoginAt: new Date(),
-      })
-      .onConflictDoUpdate({
-        target: users.uid,
-        set: { email, lastLoginAt: new Date(), updatedAt: new Date() },
-      })
-      .returning();
+    const [existingByEmail] = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+
+    let userRow: typeof users.$inferSelect;
+    if (existingByEmail) {
+      const clearUnverifiedPassword = Boolean(!existingByEmail.emailVerified && existingByEmail.passwordHash);
+      userRow = await db.transaction(async (tx) => {
+        const [updated] = await tx
+          .update(users)
+          .set({
+            uid: decoded.uid,
+            emailVerified: true,
+            ...(clearUnverifiedPassword ? { passwordHash: null } : {}),
+            lastLoginAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(eq(users.id, existingByEmail.id))
+          .returning();
+
+        if (clearUnverifiedPassword) {
+          await tx
+            .update(sessions)
+            .set({ revokedAt: new Date() })
+            .where(and(eq(sessions.userId, existingByEmail.id), isNull(sessions.revokedAt)));
+        }
+        return updated;
+      });
+    } else {
+      const [inserted] = await db
+        .insert(users)
+        .values({
+          uid: decoded.uid,
+          email,
+          fullName,
+          roleCode: 'customer',
+          emailVerified: true,
+          isActive: true,
+          lastLoginAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: users.uid,
+          set: { email, lastLoginAt: new Date(), updatedAt: new Date() },
+        })
+        .returning();
+      userRow = inserted;
+      await assignRoleToUser(userRow.id, 'customer', null);
+    }
 
     if (!userRow.isActive) return null;
     const permissions = await getUserPermissions(userRow.id, userRow.roleCode);
@@ -424,17 +471,31 @@ export async function requestPasswordReset(email: string, req: Request) {
     expiresAt,
   });
 
+  const resetUrl = `${appConfig.appUrl.replace(/\/+$/, '')}/?resetPasswordToken=${encodeURIComponent(rawToken)}`;
+  const emailResult = await sendRealEmail({
+    to: user.email,
+    subject: 'بازیابی رمز عبور — Rayan Digital Market',
+    text: `برای تنظیم رمز عبور جدید روی لینک زیر کلیک کنید (اعتبار ${appConfig.passwordResetTtlMinutes} دقیقه):\n${resetUrl}`,
+  });
+
   await recordAuditLog({
     actorUserId: user.id,
     action: 'auth.password_reset_requested',
     targetType: 'user',
     targetId: user.id,
+    metadata: { emailDeliveryStatus: emailResult.status },
     req,
   });
 
   return {
     issued: true,
-    message: 'توکن بازیابی رمز عبور صادر شد. برای ارسال ایمیل واقعی، سرویس SMTP را پیکربندی کنید.',
+    emailDeliveryStatus: emailResult.status,
+    message:
+      emailResult.status === 'sent'
+        ? 'در صورت وجود حساب با این ایمیل، لینک بازیابی رمز عبور ارسال شد.'
+        : emailResult.status === 'failed'
+          ? 'توکن بازیابی صادر شد، اما ارسال ایمیل از طریق SMTP با خطا مواجه شد.'
+          : 'توکن بازیابی رمز عبور صادر شد. برای ارسال ایمیل واقعی، سرویس SMTP را پیکربندی کنید.',
     ...(appConfig.nodeEnv !== 'production' ? { developmentResetToken: rawToken } : {}),
   };
 }

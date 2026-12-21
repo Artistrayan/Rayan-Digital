@@ -27,7 +27,7 @@ This deployment target runs the existing Express API through Cloudflare's Node H
    - `SESSION_SECRET` (at least 32 characters)
    - `ENCRYPTION_KEY` (at least 32 characters and different from SESSION_SECRET)
    - `PLATFORM_ADMIN_EMAIL` and `ADMIN_BOOTSTRAP_PASSCODE` only during the controlled first-admin bootstrap.
-7. Add optional integrations only when real credentials are available: payment gateway, SMTP, SMS and malware scanner.
+6. Add optional integrations only when real credentials are available: payment gateway, SMTP, SMS and malware scanner.
 
 ## Initialize the production Neon schema
 
@@ -52,7 +52,6 @@ The GitHub deployment must not run until the Hyperdrive ID and required secrets 
 The Workers entrypoint is infrastructure scaffolding, not proof of a completed deployment. Before enabling public commerce, validate:
 
 - Worker startup and API health endpoint, including a real request after production secrets are configured.
-- Scheduled unpaid-order expiry through the five-minute Cron Trigger.
 - Scheduled unpaid-order expiry through the five-minute Cron Trigger.
 - PostgreSQL connectivity and schema migration against the Neon database.
 - Session creation, cookie persistence, CSRF protection and login/logout.

@@ -22,10 +22,15 @@ const ROLE_NAMES_FA: Record<RoleCode, string> = {
   super_admin: 'مدیر ارشد کل',
 };
 
-let rbacEnsured = false;
+const RBAC_CACHE_TTL_MS = 5 * 60 * 1000;
+let rbacEnsuredSignature = '';
+let rbacEnsuredAt = 0;
 
 export async function ensureRbacSeeded(): Promise<void> {
-  if (rbacEnsured) return;
+  const signature = `${ROLE_CODES.join(',')}|${PERMISSION_CODES.join(',')}`;
+  if (rbacEnsuredSignature === signature && Date.now() - rbacEnsuredAt < RBAC_CACHE_TTL_MS) {
+    return;
+  }
 
   for (const code of ROLE_CODES) {
     await db
@@ -69,7 +74,8 @@ export async function ensureRbacSeeded(): Promise<void> {
     }
   }
 
-  rbacEnsured = true;
+  rbacEnsuredSignature = signature;
+  rbacEnsuredAt = Date.now();
 }
 
 export async function getUserPermissions(userId: number, primaryRoleCode: string): Promise<PermissionCode[]> {

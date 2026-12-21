@@ -118,7 +118,10 @@ export function StorefrontView({
   useEffect(() => {
     apiRequest<{ categories: CategoryDto[] }>('/categories')
       .then((res) => setCategories(res.categories))
-      .catch(() => setCategories([]));
+      .catch((err) => {
+        setCategories([]);
+        setError(err instanceof ApiClientError ? err.message : 'خطا در دریافت دسته‌بندی‌ها.');
+      });
   }, []);
 
   useEffect(() => {
@@ -631,12 +634,27 @@ export function StorefrontView({
                         : activeProduct.sellerShopName}
                     </span>
                   </div>
-                  {Object.entries(activeProduct.attributes || {}).map(([k, v]) => (
-                    <div key={k}>
-                      <span className="text-slate-500">{k}: </span>
-                      <span className="font-mono-num">{String(v)}</span>
-                    </div>
-                  ))}
+                  {Object.entries(activeProduct.attributes || {}).map(([k, v]) => {
+                    const productCategory = categories.find((c) => c.id === activeProduct.categoryId);
+                    const def = productCategory?.attributes.find((a) => a.key === k);
+                    const label = def?.labelFa || k;
+                    let displayValue: string;
+                    if (typeof v === 'boolean') {
+                      displayValue = v ? 'بله' : 'خیر';
+                    } else if (def?.fieldType === 'select' && def.options) {
+                      displayValue = def.options.find((opt) => opt.value === String(v))?.label || String(v);
+                    } else if (Array.isArray(v)) {
+                      displayValue = v.join('، ');
+                    } else {
+                      displayValue = String(v);
+                    }
+                    return (
+                      <div key={k}>
+                        <span className="text-slate-500">{label}: </span>
+                        <span className="font-mono-num">{displayValue}</span>
+                      </div>
+                    );
+                  })}
                 </div>
                 {activeProduct.manualInstructions && (
                   <p className="border-t border-slate-200 pt-2 text-xs text-slate-600">

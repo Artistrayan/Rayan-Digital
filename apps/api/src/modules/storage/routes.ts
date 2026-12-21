@@ -78,15 +78,8 @@ storageRouter.get('/download/:token', requireAuth, async (req: ApiRequest, res, 
       );
     }
 
-    const loaded = await readPrivateAssetForDelivery({
-      storageDriver: record.asset.storageDriver,
-      storageKey: record.asset.storageKey,
-      originalFilename: record.asset.originalFilename,
-    });
-
-    // The limit check and increment must be one conditional write. A prior
-    // read followed by an unconditional increment allows concurrent requests
-    // to exceed maxDownloads.
+    // Atomically claim a download slot BEFORE reading from disk/S3 so
+    // concurrent requests past maxDownloads cannot trigger extra storage I/O.
     const [downloadClaim] = await db
       .update(deliveryRecords)
       .set({
@@ -106,6 +99,25 @@ storageRouter.get('/download/:token', requireAuth, async (req: ApiRequest, res, 
       throw new AppError(403, 'DOWNLOAD_LIMIT_REACHED', 'سقف تعداد دفعات دانلود این فایل تکمیل شده است یا لینک منقضی شده است.');
     }
 
+    let loaded;
+    try {
+      loaded = await readPrivateAssetForDelivery({
+        storageDriver: record.asset.storageDriver,
+        storageKey: record.asset.storageKey,
+        originalFilename: record.asset.originalFilename,
+      });
+    } catch (storageErr) {
+      // Release the claimed slot if storage retrieval failed.
+      await db
+        .update(deliveryRecords)
+        .set({
+          downloadCount: sql`GREATEST(0, ${deliveryRecords.downloadCount} - 1)`,
+          updatedAt: new Date(),
+        })
+        .where(eq(deliveryRecords.id, record.delivery.id))
+        .catch(() => {});
+      throw storageErr;
+    }
 
     await recordAuditLog({
       actorUserId: req.auth!.user.id,
@@ -116,17 +128,16 @@ storageRouter.get('/download/:token', requireAuth, async (req: ApiRequest, res, 
       req,
     });
 
-
-
     if (loaded.type === 'presigned_url') {
       res.redirect(302, loaded.url);
       return;
     }
 
+    const asciiFallback = loaded.filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') || 'download';
     res.setHeader('Content-Type', record.asset.mimeType);
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="${encodeURIComponent(loaded.filename)}"`,
+      `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(loaded.filename)}`,
     );
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(loaded.buffer);

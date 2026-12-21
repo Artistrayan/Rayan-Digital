@@ -370,11 +370,37 @@ export function validateProductAttributesAgainstSchema(
     }
   }
 
+  const MAX_EXTRA_ATTRIBUTES = 20;
+  const SAFE_ATTR_KEY_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+  let extraCount = 0;
+
   for (const [key, val] of Object.entries(attributes)) {
-    if (!defMap.has(key) && val !== undefined && val !== null && val !== '') {
-      if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
-        sanitized[key] = val;
+    if (defMap.has(key) || val === undefined || val === null || val === '') {
+      continue;
+    }
+    if (!SAFE_ATTR_KEY_RE.test(key)) {
+      errors.push({ field: `attributes.${key}`, message: 'نام کلید ویژگی نامعتبر است.' });
+      continue;
+    }
+    extraCount += 1;
+    if (extraCount > MAX_EXTRA_ATTRIBUTES) {
+      errors.push({ field: 'attributes', message: 'تعداد ویژگی‌های اضافی بیش از حد مجاز است.' });
+      break;
+    }
+    if (typeof val === 'string') {
+      if (val.trim().length > 500) {
+        errors.push({ field: `attributes.${key}`, message: 'مقدار ویژگی بیش از حد طولانی است.' });
+      } else {
+        sanitized[key] = val.trim();
       }
+    } else if (typeof val === 'number') {
+      if (Number.isFinite(val)) {
+        sanitized[key] = val;
+      } else {
+        errors.push({ field: `attributes.${key}`, message: 'مقدار عددی ویژگی نامعتبر است.' });
+      }
+    } else if (typeof val === 'boolean') {
+      sanitized[key] = val;
     }
   }
 

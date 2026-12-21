@@ -231,6 +231,7 @@ productsRouter.get('/:slug', authenticateOptional, async (req: ApiRequest, res, 
         categorySlug: categories.slug,
         sellerShopName: sellers.shopName,
         sellerShopSlug: sellers.shopSlug,
+        sellerStatus: sellers.status,
         title: products.title,
         slug: products.slug,
         summary: products.summary,
@@ -256,7 +257,9 @@ productsRouter.get('/:slug', authenticateOptional, async (req: ApiRequest, res, 
     }
 
     const isAdmin = Boolean(req.auth?.permissions.includes('admin:products_review'));
-    if (row.status !== 'approved' && !isAdmin) {
+    const isHiddenFromPublic =
+      row.status !== 'approved' || (!row.isPlatformOwned && row.sellerStatus === 'suspended');
+    if (isHiddenFromPublic && !isAdmin) {
       let isOwner = false;
       if (req.auth && row.sellerId) {
         const [seller] = await db
@@ -284,7 +287,7 @@ productsRouter.get('/:slug', authenticateOptional, async (req: ApiRequest, res, 
     const availableKeys = await db
       .select({ id: licenseKeys.id })
       .from(licenseKeys)
-      .where(eq(licenseKeys.productId, row.id));
+      .where(and(eq(licenseKeys.productId, row.id), eq(licenseKeys.status, 'available')));
 
     const [reviewSummary] = await db.select({
       count: sql<string>`count(*)`,

@@ -11,6 +11,7 @@ export function getRedisClient(): Redis | null {
   if (!redisClient && !connectionAttempted) {
     connectionAttempted = true;
     redisClient = new Redis(appConfig.redisUrl, {
+      ...(process.env['REDIS_PASSWORD'] ? { password: process.env['REDIS_PASSWORD'] } : {}),
       lazyConnect: true,
       maxRetriesPerRequest: 1,
       connectTimeout: 2500,

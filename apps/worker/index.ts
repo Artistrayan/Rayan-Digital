@@ -10,22 +10,7 @@ let apiApp: ApiApp | undefined;
 let runtimeEnvironmentInitialization: Promise<void> | undefined;
 let apiInitialization: Promise<void> | undefined;
 
-// The HTTP bridge is created at module scope, but application modules and
-// runtime bindings are initialized only inside an active invocation.
-const server = createServer((req, res) => {
-  if (!apiApp) {
-    res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({
-      error: {
-        code: 'SERVICE_INITIALIZING',
-        message: 'سرویس موقتاً در دسترس نیست. دوباره تلاش کنید.',
-      },
-    }));
-    return;
-  }
-
-  apiApp(req, res);
-});
+let server: ReturnType<typeof createServer> | undefined;
 
 async function ensureRuntimeEnvironment(): Promise<void> {
   if (!runtimeEnvironmentInitialization) {
@@ -59,6 +44,23 @@ async function ensureApiReady(): Promise<void> {
     apiInitialization = (async () => {
       const { createApiApp } = await import('../api/src/app.ts');
       apiApp = createApiApp();
+
+      if (!server) {
+        server = createServer((req, res) => {
+          if (!apiApp) {
+            res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({
+              error: {
+                code: 'SERVICE_INITIALIZING',
+                message: 'سرویس موقتاً در دسترس نیست. دوباره تلاش کنید.',
+              },
+            }));
+            return;
+          }
+
+          apiApp(req, res);
+        });
+      }
 
       if (!server.listening) {
         server.listen(HTTP_BRIDGE_PORT);

@@ -46,6 +46,8 @@ jobs:
       - name: Install exact dependencies
         run: npm ci --no-audit --no-fund
 
+      # drizzle/migrations currently starts at 0001_product_reviews.sql (no 0000 baseline SQL yet),
+      # so db:push ensures baseline tables exist before versioned SQL migrations run.
       - name: Synchronize production baseline schema
         run: npm run db:push
 

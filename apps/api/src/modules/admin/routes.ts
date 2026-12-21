@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import {
   auditLogs,
   db,
@@ -226,40 +226,101 @@ adminRouter.patch('/disputes/:id', requirePermission('admin:disputes_resolve'), 
     }
     const parsed = disputeResolveSchema.parse(req.body);
 
-    const [updated] = await db
-      .update(disputes)
-      .set({
-        status: 'resolved',
-        resolution: parsed.resolution,
-        adminNote: parsed.adminNote,
-        resolvedBy: req.auth!.user.id,
-        resolvedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(disputes.id, disputeId))
-      .returning();
+    const { updated, createdRefundRequestId } = await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(disputes)
+        .where(eq(disputes.id, disputeId))
+        .limit(1)
+        .for('update');
 
-    if (!updated) {
-      throw new AppError(404, 'DISPUTE_NOT_FOUND', 'اختلاف مورد نظر یافت نشد.');
-    }
+      if (!current) {
+        throw new AppError(404, 'DISPUTE_NOT_FOUND', 'اختلاف مورد نظر یافت نشد.');
+      }
+      if (current.status !== 'open') {
+        throw new AppError(409, 'DISPUTE_ALREADY_RESOLVED', 'این اختلاف قبلاً بررسی و بسته شده است.');
+      }
 
-    await db
-      .update(orderItems)
-      .set({
-        deliveryStatus: parsed.resolution === 'release_to_seller' ? 'buyer_confirmed' : 'cancelled',
-      })
-      .where(eq(orderItems.id, updated.orderItemId));
+      const [resolved] = await tx
+        .update(disputes)
+        .set({
+          status: 'resolved',
+          resolution: parsed.resolution,
+          adminNote: parsed.adminNote,
+          resolvedBy: req.auth!.user.id,
+          resolvedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(disputes.id, disputeId))
+        .returning();
+
+      const [item] = await tx
+        .select({
+          id: orderItems.id,
+          lineTotalIrr: orderItems.lineTotalIrr,
+          refundedAmountIrr: orderItems.refundedAmountIrr,
+        })
+        .from(orderItems)
+        .where(eq(orderItems.id, resolved.orderItemId))
+        .limit(1)
+        .for('update');
+
+      await tx
+        .update(orderItems)
+        .set({
+          deliveryStatus: parsed.resolution === 'release_to_seller' ? 'buyer_confirmed' : 'cancelled',
+        })
+        .where(eq(orderItems.id, resolved.orderItemId));
+
+      let refundId: number | null = null;
+      if (parsed.resolution === 'refund_to_buyer' && item) {
+        const remainingAmountIrr = Math.max(0, item.lineTotalIrr - item.refundedAmountIrr);
+        if (remainingAmountIrr > 0) {
+          const [existingRefund] = await tx
+            .select({ id: refundRequests.id })
+            .from(refundRequests)
+            .where(
+              and(
+                eq(refundRequests.orderItemId, item.id),
+                inArray(refundRequests.status, ['pending', 'approved']),
+              ),
+            )
+            .limit(1);
+
+          if (!existingRefund) {
+            const [createdRefund] = await tx
+              .insert(refundRequests)
+              .values({
+                orderId: resolved.orderId,
+                orderItemId: item.id,
+                refundType: 'partial_item',
+                requestedBy: resolved.openedBy,
+                reason: `ایجادشده بر اساس رأی مدیر در اختلاف #${resolved.id}: ${parsed.adminNote || resolved.reason}`,
+                amountIrr: remainingAmountIrr,
+                status: 'pending',
+              })
+              .returning({ id: refundRequests.id });
+            refundId = createdRefund.id;
+          }
+        }
+      }
+
+      return { updated: resolved, createdRefundRequestId: refundId };
+    });
 
     await recordAuditLog({
       actorUserId: req.auth!.user.id,
       action: 'dispute.resolved',
       targetType: 'dispute',
       targetId: disputeId,
-      metadata: { resolution: parsed.resolution },
+      metadata: { resolution: parsed.resolution, createdRefundRequestId },
       req,
     });
 
-    sendSuccess(res, { dispute: updated });
+    sendSuccess(res, {
+      dispute: updated,
+      ...(createdRefundRequestId ? { createdRefundRequestId } : {}),
+    });
   } catch (err) {
     next(err);
   }

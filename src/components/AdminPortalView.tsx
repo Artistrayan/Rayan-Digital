@@ -17,6 +17,9 @@ interface ReconciliationTransaction {
 
 interface DuplicatePaymentTransaction extends ReconciliationTransaction {
   referenceId: string | null;
+  manualReviewStatus?: string;
+  manualReviewNote?: string | null;
+  manualReviewedAt?: string | null;
 }
 
 interface OverviewMetrics {
@@ -76,6 +79,8 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
   const [notice, setNotice] = useState<string | null>(null);
   const [reconciliationBusyId, setReconciliationBusyId] = useState<number | null>(null);
   const [reconciliationLoading, setReconciliationLoading] = useState(false);
+  const [duplicateNoteMap, setDuplicateNoteMap] = useState<Record<number, string>>({});
+  const [duplicateBusyId, setDuplicateBusyId] = useState<number | null>(null);
 
   // Forms
   const [catNameFa, setCatNameFa] = useState('');
@@ -157,7 +162,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
 
   useEffect(() => {
     loadAdminData();
-  }, [isAdmin]);
+  }, [isAdmin, canModerateReviews]);
 
   useEffect(() => {
     loadPaymentReconciliation();
@@ -196,6 +201,33 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
       setError(err instanceof ApiClientError ? err.message : 'خطا در بررسی مجدد پرداخت.');
     } finally {
       setReconciliationBusyId(null);
+    }
+  };
+
+  const reviewDuplicatePayment = async (
+    id: number,
+    status: 'in_review' | 'resolved' | 'closed_no_refund',
+  ) => {
+    const reviewNote = (duplicateNoteMap[id] || '').trim();
+    if (reviewNote.length < 5) {
+      setError('برای ثبت نتیجه بررسی پرداخت تکراری، حداقل ۵ کاراکتر توضیح وارد کنید.');
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setDuplicateBusyId(id);
+    try {
+      await apiRequest(`/payments/duplicate-payments/${id}/review`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, reviewNote }),
+      });
+      setNotice(`وضعیت بررسی پرداخت تکراری #${id} به‌روزرسانی شد.`);
+      setDuplicateNoteMap((prev) => ({ ...prev, [id]: '' }));
+      await loadPaymentReconciliation();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'خطا در ثبت بررسی پرداخت تکراری.');
+    } finally {
+      setDuplicateBusyId(null);
     }
   };
 
@@ -809,26 +841,82 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
                     <p className="rounded-lg bg-slate-50 p-4 text-xs text-slate-500">موردی برای بررسی دستی ثبت نشده است.</p>
                   ) : (
                     <div className="max-h-96 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-100">
-                      {duplicatePayments.map((payment) => (
-                        <div key={payment.id} className="space-y-1 p-3 text-xs">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-semibold text-slate-900">سفارش {payment.orderNumber}</span>
-                            <span className="font-semibold text-rose-700">پرداخت تکراری</span>
+                      {duplicatePayments.map((payment) => {
+                        const reviewStatus = payment.manualReviewStatus || 'pending';
+                        const isClosed = reviewStatus === 'resolved' || reviewStatus === 'closed_no_refund';
+                        return (
+                          <div key={payment.id} className="space-y-2 p-3 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-900">سفارش {payment.orderNumber}</span>
+                              <span className="font-semibold text-rose-700">
+                                {reviewStatus === 'pending'
+                                  ? 'در انتظار بررسی'
+                                  : reviewStatus === 'in_review'
+                                    ? 'در حال بررسی'
+                                    : reviewStatus === 'resolved'
+                                      ? 'بسته‌شده (حل‌شده)'
+                                      : 'بسته‌شده (بدون بازپرداخت)'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2 text-slate-600">
+                              <span>شناسه تراکنش: {payment.id}</span>
+                              <span>درگاه: {payment.provider}</span>
+                              <span>{formatToman(payment.amountIrr)}</span>
+                              <span>مرجع: {payment.referenceId || 'ثبت نشده'}</span>
+                              <span>وضعیت سفارش: {payment.orderStatus}</span>
+                              <span>وضعیت پرداخت: {payment.orderPaymentStatus}</span>
+                            </div>
+                            {payment.manualReviewNote && (
+                              <p className="rounded bg-slate-50 p-2 text-[11px] text-slate-700">
+                                یادداشت بررسی: {payment.manualReviewNote}
+                              </p>
+                            )}
+                            {!isClosed && (
+                              <div className="space-y-2 border-t border-slate-100 pt-2">
+                                <input
+                                  type="text"
+                                  value={duplicateNoteMap[payment.id] || ''}
+                                  onChange={(e) =>
+                                    setDuplicateNoteMap((prev) => ({ ...prev, [payment.id]: e.target.value }))
+                                  }
+                                  placeholder="توضیح بررسی دستی (حداقل ۵ کاراکتر)..."
+                                  className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                                />
+                                <div className="flex flex-wrap gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={duplicateBusyId !== null}
+                                    onClick={() => reviewDuplicatePayment(payment.id, 'in_review')}
+                                    className="rounded border border-amber-300 px-2.5 py-1 text-amber-800 disabled:opacity-50"
+                                  >
+                                    در حال بررسی
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={duplicateBusyId !== null}
+                                    onClick={() => reviewDuplicatePayment(payment.id, 'resolved')}
+                                    className="rounded bg-emerald-700 px-2.5 py-1 text-white disabled:opacity-50"
+                                  >
+                                    بستن (حل‌شده)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={duplicateBusyId !== null}
+                                    onClick={() => reviewDuplicatePayment(payment.id, 'closed_no_refund')}
+                                    className="rounded border border-slate-300 px-2.5 py-1 text-slate-700 disabled:opacity-50"
+                                  >
+                                    بستن بدون بازپرداخت
+                                  </button>
+                                </div>
+                              </div>
+                            )}
                           </div>
-                          <div className="grid grid-cols-2 gap-2 text-slate-600">
-                            <span>شناسه تراکنش: {payment.id}</span>
-                            <span>درگاه: {payment.provider}</span>
-                            <span>{formatToman(payment.amountIrr)}</span>
-                            <span>مرجع: {payment.referenceId || 'ثبت نشده'}</span>
-                            <span>وضعیت سفارش: {payment.orderStatus}</span>
-                            <span>وضعیت پرداخت: {payment.orderPaymentStatus}</span>
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                   <p className="text-[11px] leading-5 text-slate-500">
-                    این فهرست صرفاً برای بررسی و پیگیری است؛ بازپرداخت خودکار انجام نمی‌شود.
+                    بستن پرونده صرفاً ثبت وضعیت بررسی دستی است؛ بازپرداخت خودکار انجام نمی‌شود.
                   </p>
                 </div>
               </div>
