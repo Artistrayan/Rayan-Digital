@@ -27,7 +27,9 @@ export const appConfig = {
   passwordResetTtlMinutes: 30,
   downloadTokenTtlSeconds: 600, // 10 minutes
   defaultCommissionBps: 1000, // 10.00%
-  minPayoutAmountIrr: 500_000, // 500,000 IRR (50,000 Toman)
+  currencyCode: 'USD',
+  currencyMinorUnit: 2,
+  minPayoutAmountIrr: 1000, // USD cents; minimum payout is $10.00
   maxUploadBytes: 50 * 1024 * 1024, // 50 MB
   orderExpiryMinutes: Math.max(15, Number(process.env['ORDER_EXPIRY_MINUTES'] || 60)),
   emailVerificationTtlHours: 24,
