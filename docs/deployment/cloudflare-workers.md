@@ -1,0 +1,53 @@
+# Production deployment: Cloudflare Workers
+
+This deployment target runs the existing Express API through Cloudflare's Node HTTP bridge and serves the Vite production build from Workers static assets. It is not a frontend-only preview.
+
+## Runtime architecture
+
+- Web UI: Vite build in `dist/`, served as Workers static assets.
+- API: existing Express routers, mounted under `/api/v1`, served by `apps/worker/index.ts`.
+- PostgreSQL: existing Neon PostgreSQL database through a Cloudflare Hyperdrive binding named `HYPERDRIVE`.
+- Product files: Cloudflare R2 through the existing S3-compatible storage adapter.
+- Background processing: BullMQ workers are not started by the Workers entrypoint. Any feature that depends on BullMQ must be migrated to Cloudflare Queues before it is considered operational on this target.
+- Malware scanning: ClamAV TCP access must be verified separately in the Workers runtime before enabling mandatory scanning.
+
+## Required Cloudflare setup
+
+1. Create a Workers project in the Cloudflare dashboard and connect the GitHub repository `Artistrayan/Rayan-Digital`, branch `main`.
+2. Create a Hyperdrive configuration pointing to the existing Neon PostgreSQL database. Use the pooled connection string from Neon; do not commit it.
+3. Replace `REPLACE_WITH_CLOUDFLARE_HYPERDRIVE_ID` in `wrangler.jsonc` with the Hyperdrive ID created in the dashboard.
+4. Create an R2 bucket for private product assets and configure its S3 API credentials as Worker secrets/variables:
+   - `S3_ENDPOINT`
+   - `S3_REGION=auto`
+   - `S3_BUCKET`
+   - `S3_ACCESS_KEY_ID`
+   - `S3_SECRET_ACCESS_KEY`
+5. Configure these production secrets in the Worker dashboard:
+   - `SESSION_SECRET` (at least 32 characters)
+   - `ENCRYPTION_KEY` (at least 32 characters and different from SESSION_SECRET)
+6. Configure `APP_URL` to the deployed `workers.dev` URL and set `PLATFORM_ADMIN_EMAIL` and `ADMIN_BOOTSTRAP_PASSCODE` only when performing the controlled first-admin bootstrap.
+7. Add optional integrations only when real credentials are available: payment gateway, SMTP, SMS and malware scanner.
+
+## Build and deployment
+
+Build command: `npm ci && npm run build`
+
+Deploy command: `npx wrangler deploy`
+
+The GitHub deployment must not run until the Hyperdrive ID and required secrets are configured. Never put Neon connection strings, R2 keys, session secrets, encryption keys, payment credentials, or bootstrap passcodes in Git.
+
+## Production readiness gates
+
+The Workers entrypoint is infrastructure scaffolding, not proof of a completed deployment. Before enabling public commerce, validate:
+
+- Worker startup and API health endpoint.
+- PostgreSQL connectivity and schema migration against the Neon database.
+- Session creation, cookie persistence, CSRF protection and login/logout.
+- R2 upload, private object retrieval, signed download URLs and deletion.
+- Every queue-backed workflow after its Cloudflare Queues migration.
+- Rate limiting across isolates (the current in-memory fallback is not a distributed production limiter).
+- Real payment-provider callbacks and idempotent verification.
+- Email verification and password-reset delivery.
+- Security tests and the full PostgreSQL integration suite.
+
+Do not seed demo products or create a public admin account as part of deployment. Use the existing controlled bootstrap process.
