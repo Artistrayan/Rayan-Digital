@@ -14,7 +14,7 @@ This deployment target runs the existing Express API through Cloudflare's Node H
 ## Required Cloudflare setup
 
 1. Create a Workers project in the Cloudflare dashboard and connect the GitHub repository `Artistrayan/Rayan-Digital`, branch `main`.
-2. Create a Hyperdrive configuration pointing to the existing Neon PostgreSQL database. Use the pooled connection string from Neon; do not commit it.
+2. Create a Hyperdrive configuration pointing to the existing Neon PostgreSQL database. Use Neon's direct (non-pooled) connection string for Hyperdrive: in Neon's connection dialog, turn off Connection pooling. Hyperdrive provides its own pooling. Do not commit the connection string.
 3. Confirm the `HYPERDRIVE` binding in `wrangler.jsonc` points to the Hyperdrive configuration connected to the intended Neon project.
 4. Create an R2 bucket for private product assets and configure its S3 API credentials as Worker secrets/variables:
    - `S3_ENDPOINT` (required; use the account-specific R2 S3 API endpoint)
