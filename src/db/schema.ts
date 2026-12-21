@@ -5,6 +5,7 @@ import {
   check,
   index,
   integer,
+  numeric,
   jsonb,
   pgTable,
   serial,
@@ -668,6 +669,83 @@ export const ledgerEntries = pgTable(
     index('ledger_entries_created_at_idx').on(table.createdAt),
   ],
 );
+
+
+export const accountingCurrencies = pgTable('accounting_currencies', {
+  code: text('code').primaryKey(),
+  name: text('name').notNull(),
+  assetKind: text('asset_kind').notNull(),
+  minorUnitDigits: integer('minor_unit_digits').notNull(),
+  isEnabled: boolean('is_enabled').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const accountingAccounts = pgTable('accounting_accounts', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedByDefaultAsIdentity(),
+  accountCode: text('account_code').notNull(),
+  currencyCode: text('currency_code').notNull().references(() => accountingCurrencies.code, { onDelete: 'restrict' }),
+  accountName: text('account_name').notNull(),
+  accountType: text('account_type').notNull(),
+  normalBalance: text('normal_balance').notNull(),
+  isSystem: boolean('is_system').notNull().default(true),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex('accounting_accounts_code_currency_uidx').on(table.accountCode, table.currencyCode),
+]);
+
+export const accountingJournals = pgTable('accounting_journals', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedByDefaultAsIdentity(),
+  journalNumber: text('journal_number').notNull().unique(),
+  currencyCode: text('currency_code').notNull().references(() => accountingCurrencies.code, { onDelete: 'restrict' }),
+  referenceType: text('reference_type'),
+  referenceId: text('reference_id'),
+  description: text('description').notNull(),
+  status: text('status').notNull().default('draft'),
+  effectiveAt: timestamp('effective_at', { withTimezone: true }).notNull().defaultNow(),
+  createdBy: integer('created_by').references(() => users.id, { onDelete: 'set null' }),
+  reversalOf: bigint('reversal_of', { mode: 'number' }).references((): AnyPgColumn => accountingJournals.id, { onDelete: 'restrict' }),
+  idempotencyKey: text('idempotency_key').notNull().unique(),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  postedAt: timestamp('posted_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('accounting_journals_effective_idx').on(table.effectiveAt, table.id),
+  index('accounting_journals_reference_idx').on(table.referenceType, table.referenceId),
+]);
+
+export const accountingJournalLines = pgTable('accounting_journal_lines', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedByDefaultAsIdentity(),
+  journalId: bigint('journal_id', { mode: 'number' }).notNull().references(() => accountingJournals.id, { onDelete: 'restrict' }),
+  accountId: bigint('account_id', { mode: 'number' }).notNull().references(() => accountingAccounts.id, { onDelete: 'restrict' }),
+  debitMinor: numeric('debit_minor', { precision: 38, scale: 0 }).notNull().default('0'),
+  creditMinor: numeric('credit_minor', { precision: 38, scale: 0 }).notNull().default('0'),
+  memo: text('memo'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('accounting_journal_lines_journal_idx').on(table.journalId, table.id),
+  index('accounting_journal_lines_account_idx').on(table.accountId, table.journalId),
+]);
+
+export const accountingFxRates = pgTable('accounting_fx_rates', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedByDefaultAsIdentity(),
+  baseCurrencyCode: text('base_currency_code').notNull().references(() => accountingCurrencies.code, { onDelete: 'restrict' }),
+  quoteCurrencyCode: text('quote_currency_code').notNull().references(() => accountingCurrencies.code, { onDelete: 'restrict' }),
+  rate: numeric('rate', { precision: 38, scale: 18 }).notNull(),
+  source: text('source').notNull(),
+  observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex('accounting_fx_rates_pair_observed_uidx').on(table.baseCurrencyCode, table.quoteCurrencyCode, table.observedAt, table.source),
+  index('accounting_fx_rates_pair_observed_idx').on(table.baseCurrencyCode, table.quoteCurrencyCode, table.observedAt),
+]);
+
+export const accountingSettings = pgTable('accounting_settings', {
+  settingKey: text('setting_key').primaryKey(),
+  settingValue: text('setting_value').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: integer('updated_by').references(() => users.id, { onDelete: 'set null' }),
+});
 
 // Relations
 export const usersRelations = relations(users, ({ one, many }) => ({
