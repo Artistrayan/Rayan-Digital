@@ -1,0 +1,53 @@
+name: Migrate Production Neon Database
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rayan-digital-production-db-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: production
+      SQL_DATABASE_URL: ${{ secrets.PRODUCTION_SQL_DATABASE_URL }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Validate database secret without printing it
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${SQL_DATABASE_URL:-}" ]]; then
+            echo "::error::Missing GitHub Actions secret: PRODUCTION_SQL_DATABASE_URL"
+            exit 1
+          fi
+          if [[ "${SQL_DATABASE_URL}" != postgresql://* && "${SQL_DATABASE_URL}" != postgres://* ]]; then
+            echo "::error::PRODUCTION_SQL_DATABASE_URL must be a PostgreSQL connection URL."
+            exit 1
+          fi
+
+      - name: Install exact dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Synchronize production baseline schema
+        run: npm run db:push
+
+      - name: Apply versioned migrations and verify idempotency
+        run: npm run db:migrate && npm run db:migrate
