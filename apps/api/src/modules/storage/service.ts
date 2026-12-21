@@ -74,11 +74,19 @@ function matchesMagicBytes(buf: Buffer, ext: string): boolean {
 }
 
 export function isS3Configured(): boolean {
-  return Boolean(
+  const credentialsConfigured = Boolean(
     appConfig.s3.bucket &&
       appConfig.s3.accessKeyId &&
       appConfig.s3.secretAccessKey,
   );
+
+  // Cloudflare R2 requires its account-specific S3 endpoint. Do not report
+  // storage as ready when credentials exist but requests would target AWS S3.
+  if (process.env['RUNTIME_TARGET'] === 'cloudflare-worker') {
+    return credentialsConfigured && Boolean(appConfig.s3.endpoint);
+  }
+
+  return credentialsConfigured;
 }
 
 function assertPersistentStorageAvailable(storageDriver?: string): void {
