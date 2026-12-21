@@ -16,22 +16,25 @@ if (!databaseUrl) {
   if (!password) throw new Error('SQL_ADMIN_PASSWORD must be set in environment variables.');
 }
 
+const dbCredentials = databaseUrl
+  ? { url: databaseUrl }
+  : {
+      // The required values are narrowed by the validation above.
+      host: sqlHost!,
+      port: Number(process.env['SQL_PORT'] || 5432),
+      user: user!,
+      password: password!,
+      database: sqlDbName!,
+      ssl: process.env['SQL_SSL'] === 'true'
+        ? { rejectUnauthorized: process.env['SQL_SSL_REJECT_UNAUTHORIZED'] !== 'false' }
+        : false,
+    };
+
 export default defineConfig({
   schema: './src/db/schema.ts',
   out: './drizzle',
   dialect: 'postgresql',
   schemaFilter: ['public'],
-  dbCredentials: databaseUrl
-    ? { url: databaseUrl }
-    : {
-        host: sqlHost,
-        port: Number(process.env['SQL_PORT'] || 5432),
-        user,
-        password,
-        database: sqlDbName,
-        ssl: process.env['SQL_SSL'] === 'true'
-          ? { rejectUnauthorized: process.env['SQL_SSL_REJECT_UNAUTHORIZED'] !== 'false' }
-          : false,
-      },
+  dbCredentials,
   verbose: true,
 });
