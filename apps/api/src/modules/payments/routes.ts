@@ -9,6 +9,7 @@ import {
 import {
   initiatePaymentSchema,
   paymentCallbackSchema,
+  adminDuplicatePaymentReviewSchema,
 } from '../../../../../packages/validation/index.ts';
 import { recordAuditLog } from '../../core/audit.ts';
 import { AppError, sendSuccess } from '../../core/errors.ts';
@@ -38,6 +39,9 @@ paymentsRouter.get(
           amountIrr: paymentTransactions.amountIrr,
           status: paymentTransactions.status,
           referenceId: paymentTransactions.referenceId,
+          manualReviewStatus: paymentTransactions.manualReviewStatus,
+          manualReviewNote: paymentTransactions.manualReviewNote,
+          manualReviewedAt: paymentTransactions.manualReviewedAt,
           createdAt: paymentTransactions.createdAt,
           updatedAt: paymentTransactions.updatedAt,
           orderStatus: orders.status,
@@ -50,6 +54,76 @@ paymentsRouter.get(
         .limit(limit);
 
       sendSuccess(res, { transactions });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+paymentsRouter.patch(
+  '/duplicate-payments/:id/review',
+  requireAuth,
+  requirePermission('admin:payments_reconcile'),
+  async (req: ApiRequest, res, next) => {
+    try {
+      const transactionId = Number(req.params.id);
+      if (!Number.isSafeInteger(transactionId) || transactionId <= 0) {
+        throw new AppError(400, 'INVALID_ID', 'شناسه تراکنش نامعتبر است.');
+      }
+      const parsed = adminDuplicatePaymentReviewSchema.parse(req.body);
+      const reviewedAt = new Date();
+
+      const updated = await db.transaction(async (tx) => {
+        const [current] = await tx
+          .select({
+            id: paymentTransactions.id,
+            status: paymentTransactions.status,
+            manualReviewStatus: paymentTransactions.manualReviewStatus,
+          })
+          .from(paymentTransactions)
+          .where(eq(paymentTransactions.id, transactionId))
+          .limit(1)
+          .for('update');
+
+        if (!current) {
+          throw new AppError(404, 'PAYMENT_TX_NOT_FOUND', 'تراکنش پرداخت یافت نشد.');
+        }
+        if (current.status !== 'duplicate_paid') {
+          throw new AppError(409, 'PAYMENT_NOT_DUPLICATE', 'این تراکنش در صف بررسی پرداخت تکراری نیست.');
+        }
+        if (['resolved', 'closed_no_refund'].includes(current.manualReviewStatus)) {
+          throw new AppError(409, 'PAYMENT_REVIEW_CLOSED', 'پرونده بررسی این پرداخت قبلاً بسته شده است.');
+        }
+
+        const [row] = await tx
+          .update(paymentTransactions)
+          .set({
+            manualReviewStatus: parsed.status,
+            manualReviewNote: parsed.reviewNote,
+            manualReviewedBy: req.auth!.user.id,
+            manualReviewedAt: reviewedAt,
+            updatedAt: reviewedAt,
+          })
+          .where(eq(paymentTransactions.id, transactionId))
+          .returning({
+            id: paymentTransactions.id,
+            manualReviewStatus: paymentTransactions.manualReviewStatus,
+            manualReviewNote: paymentTransactions.manualReviewNote,
+            manualReviewedAt: paymentTransactions.manualReviewedAt,
+          });
+        return row;
+      });
+
+      await recordAuditLog({
+        actorUserId: req.auth!.user.id,
+        action: 'payment.duplicate_manual_review_updated',
+        targetType: 'payment_transaction',
+        targetId: transactionId,
+        metadata: { status: updated.manualReviewStatus },
+        req,
+      });
+
+      sendSuccess(res, { review: updated });
     } catch (err) {
       next(err);
     }
