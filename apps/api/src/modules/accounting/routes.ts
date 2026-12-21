@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { sql } from 'drizzle-orm';
 import { db } from '../../../../../packages/database/index.ts';
 import { sendSuccess } from '../../core/errors.ts';
-import { requireAuth, requirePermission } from '../auth/middleware.ts';
+import { requireAuth, requirePermission, type ApiRequest } from '../auth/middleware.ts';
 
 export const accountingRouter = Router();
 const adminRead = [requireAuth, requirePermission('admin:ledger_read')] as const;
@@ -101,6 +101,54 @@ accountingRouter.get('/journals', ...adminRead, async (req, res, next) => {
       LIMIT ${limit}
     `);
     sendSuccess(res, { journals: result.rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+
+accountingRouter.post('/fx-rates', requireAuth, requirePermission('admin:fx_rates_manage'), async (req: ApiRequest, res, next) => {
+  try {
+    const rate = typeof req.body?.rate === 'string' ? req.body.rate.trim() : '';
+    const source = typeof req.body?.source === 'string' ? req.body.source.trim() : '';
+    const observedAtRaw = typeof req.body?.observedAt === 'string' ? req.body.observedAt.trim() : '';
+    // Rate convention: 1 USD = rate IRR. Keep decimal input as text; never parse through JS floating point.
+    if (!/^(?:0|[1-9][0-9]{0,19})(?:\\.[0-9]{1,18})?$/.test(rate) || /^0(?:\\.0+)?$/.test(rate)) {
+      throw new AppError(400, 'INVALID_FX_RATE', 'نرخ باید یک عدد اعشاری مثبت و معتبر باشد.');
+    }
+    if (source.length < 3 || source.length > 160) {
+      throw new AppError(400, 'INVALID_FX_SOURCE', 'منبع نرخ باید بین ۳ تا ۱۶۰ نویسه باشد.');
+    }
+    const observedAt = new Date(observedAtRaw);
+    if (!observedAtRaw || Number.isNaN(observedAt.getTime()) || observedAt.getTime() > Date.now() + 5 * 60_000) {
+      throw new AppError(400, 'INVALID_FX_TIMESTAMP', 'زمان مشاهده نرخ معتبر نیست یا در آینده قرار دارد.');
+    }
+
+    const created = await db.transaction(async (tx) => {
+      const result = await tx.execute(sql`
+        INSERT INTO accounting_fx_rates
+          (base_currency_code, quote_currency_code, rate, source, observed_at)
+        VALUES ('USD', 'IRR', ${rate}::numeric, ${source}, ${observedAt.toISOString()}::timestamptz)
+        RETURNING id, base_currency_code AS "baseCurrencyCode",
+                  quote_currency_code AS "quoteCurrencyCode", rate::text,
+                  source, observed_at AS "observedAt", created_at AS "createdAt"
+      `);
+      const row = result.rows[0] as Record<string, unknown> | undefined;
+      if (!row) throw new AppError(500, 'FX_RATE_CREATE_FAILED', 'ثبت نرخ تبدیل انجام نشد.');
+      await tx.execute(sql`
+        INSERT INTO audit_logs
+          (actor_user_id, action, target_type, target_id, metadata, ip_address, user_agent)
+        VALUES (
+          ${req.auth!.user.id}, 'accounting.fx_rate_created', 'fx_rate',
+          ${String(row['id'])},
+          ${JSON.stringify({ baseCurrencyCode: 'USD', quoteCurrencyCode: 'IRR', rate, source, observedAt: observedAt.toISOString() })}::jsonb,
+          ${req.ip || req.socket.remoteAddress || null},
+          ${req.headers['user-agent'] || null}
+        )
+      `);
+      return row;
+    });
+    sendSuccess(res, { rate: created }, 201);
   } catch (err) {
     next(err);
   }
