@@ -113,7 +113,7 @@ accountingRouter.post('/fx-rates', requireAuth, requirePermission('admin:fx_rate
     const source = typeof req.body?.source === 'string' ? req.body.source.trim() : '';
     const observedAtRaw = typeof req.body?.observedAt === 'string' ? req.body.observedAt.trim() : '';
     // Rate convention: 1 USD = rate IRR. Keep decimal input as text; never parse through JS floating point.
-    if (!/^(?:0|[1-9][0-9]{0,19})(?:\\.[0-9]{1,18})?$/.test(rate) || /^0(?:\\.0+)?$/.test(rate)) {
+    if (!/^(?:0|[1-9][0-9]{0,19})(?:\.[0-9]{1,18})?$/.test(rate) || /^0(?:\.0+)?$/.test(rate)) {
       throw new AppError(400, 'INVALID_FX_RATE', 'نرخ باید یک عدد اعشاری مثبت و معتبر باشد.');
     }
     if (source.length < 3 || source.length > 160) {
