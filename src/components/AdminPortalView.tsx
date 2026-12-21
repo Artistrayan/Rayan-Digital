@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ROLE_CODES, type RoleCode } from '../../packages/contracts/index.ts';
 import { apiRequest, ApiClientError, formatUSD, type AuthSessionState } from '../lib/api.ts';
+import { ManualFxRatePanel } from './ManualFxRatePanel.tsx';
 
 interface ReconciliationTransaction {
   id: number;
@@ -519,6 +520,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
 
       {tab === 'overview' && metrics && (
         <div className="space-y-6">
+          {session?.permissions.includes('admin:ledger_read') && <ManualFxRatePanel canManage={session.permissions.includes('admin:fx_rates_manage')} />}
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <p className="text-xs text-slate-500">فروش ناخالص تأییدشده</p>
