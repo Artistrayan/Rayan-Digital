@@ -520,7 +520,6 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
 
       {tab === 'overview' && metrics && (
         <div className="space-y-6">
-          {session?.permissions.includes('admin:ledger_read') && <ManualFxRatePanel canManage={session.permissions.includes('admin:fx_rates_manage')} />}
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <p className="text-xs text-slate-500">فروش ناخالص تأییدشده</p>
@@ -765,6 +764,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
 
       {tab === 'finance' && (
         <div className="space-y-6">
+          {session?.permissions.includes("admin:ledger_read") && <ManualFxRatePanel canManage={session.permissions.includes("admin:fx_rates_manage")} />}
           {ledgerReport && (
             <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
