@@ -20,6 +20,8 @@ COPY --from=builder /app/apps ./apps
 COPY --from=builder /app/packages ./packages
 COPY --from=builder /app/src/db ./src/db
 COPY --from=builder /app/src/lib ./src/lib
+COPY --from=builder /app/scripts ./scripts
+COPY --from=builder /app/drizzle ./drizzle
 COPY --from=builder /app/firebase-applet-config.json ./firebase-applet-config.json
 
 EXPOSE 3000
