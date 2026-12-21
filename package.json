@@ -14,7 +14,8 @@
     "db:push": "drizzle-kit push --config=src/db/drizzle.config.ts",
     "db:generate": "drizzle-kit generate --config=src/db/drizzle.config.ts",
     "db:seed": "tsx packages/database/seed.ts",
-    "db:migrate": "tsx scripts/migrate.ts"
+    "db:migrate": "tsx scripts/migrate.ts",
+    "postinstall": "node scripts/patch-cloudflare-iconv.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1193.0",
