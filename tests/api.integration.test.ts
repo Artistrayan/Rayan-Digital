@@ -3,7 +3,8 @@ import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createApiApp } from '../apps/api/src/app.ts';
-import { db, licenseKeys, orders, pool, products, sellers, users } from '../packages/database/index.ts';
+import { db, categories, licenseKeys, orders, pool, products, sellers, users } from '../packages/database/index.ts';
+import { listPublicProducts } from '../apps/api/src/modules/products/service.ts';
 
 
 const app = createApiApp();
@@ -17,6 +18,9 @@ let sessionToken = '';
 let testInventoryProductId: number | null = null;
 let originalInventoryDeliveryType: string | null = null;
 let testLicenseKeyId: number | null = null;
+let testCategoryProductId: number | null = null;
+let originalProductCategoryId: number | null = null;
+let nestedCategoryIds: number[] = [];
 
 describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
   afterAll(async () => {
@@ -27,6 +31,14 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
       await db.update(products)
         .set({ deliveryType: originalInventoryDeliveryType })
         .where(eq(products.id, testInventoryProductId));
+    }
+    if (testCategoryProductId && originalProductCategoryId) {
+      await db.update(products)
+        .set({ categoryId: originalProductCategoryId })
+        .where(eq(products.id, testCategoryProductId));
+    }
+    for (const categoryId of [...nestedCategoryIds].reverse()) {
+      await db.delete(categories).where(eq(categories.id, categoryId));
     }
     if (createdUserId) {
       await db.delete(orders).where(eq(orders.buyerId, createdUserId));
@@ -136,6 +148,36 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
       .limit(1);
 
     expect(sampleProduct).toBeDefined();
+
+    // Verify parent-category filtering includes products in deeply nested descendants.
+    const [rootCategory] = await db.select().from(categories)
+      .where(eq(categories.id, sampleProduct.categoryId)).limit(1);
+    expect(rootCategory).toBeDefined();
+    const [childCategory] = await db.insert(categories).values({
+      parentId: rootCategory.id,
+      nameFa: 'دسته فرزند تست',
+      slug: `vitest-child-${runId}`,
+      isActive: true,
+    }).returning({ id: categories.id });
+    nestedCategoryIds.push(childCategory.id);
+    const [grandchildCategory] = await db.insert(categories).values({
+      parentId: childCategory.id,
+      nameFa: 'دسته نوه تست',
+      slug: `vitest-grandchild-${runId}`,
+      isActive: true,
+    }).returning({ id: categories.id });
+    nestedCategoryIds.push(grandchildCategory.id);
+    testCategoryProductId = sampleProduct.id;
+    originalProductCategoryId = sampleProduct.categoryId;
+    await db.update(products)
+      .set({ categoryId: grandchildCategory.id })
+      .where(eq(products.id, sampleProduct.id));
+
+    const nestedCategoryResults = await listPublicProducts({
+      categorySlug: rootCategory.slug,
+      pageSize: 50,
+    });
+    expect(nestedCategoryResults.items.some((item) => item.id === sampleProduct.id)).toBe(true);
 
     // Exercise real inventory reservation against PostgreSQL using an isolated
     // license row attached to the seeded product, then restore the catalog row.
