@@ -288,11 +288,8 @@ export async function recordVerifiedSellerPayout(
   `);
   const row = book.rows[0] as Record<string, unknown> | undefined;
   if (!row) throw new AppError(404, 'SELLER_FINANCIAL_BOOK_MISSING', 'دفتر مالی فروشنده یافت نشد.');
-  if (amount > BigInt(String(row.pending))) {
-    throw new AppError(409, 'PAYOUT_EXCEEDS_PENDING', 'مبلغ تسویه از درآمد در انتظار تسویه بیشتر است.');
-  }
 
-  const posted = await postJournal(tx, {
+  const journalInput = {
     currencyCode: input.currencyCode,
     referenceType: 'verified_seller_payout',
     referenceId: input.idempotencyKey,
@@ -303,7 +300,21 @@ export async function recordVerifiedSellerPayout(
       { accountCode: '2000', sellerId: input.sellerId, debitMinor: amount.toString(), creditMinor: '0', memo: input.description },
       { accountCode: '1010', debitMinor: '0', creditMinor: amount.toString(), memo: 'خروج وجه تسویه‌شده از حساب واسط' },
     ],
-  });
+  } as const;
+
+  const priorJournal = await tx.execute(sql`
+    SELECT id FROM accounting_journals WHERE idempotency_key = ${input.idempotencyKey} LIMIT 1
+  `);
+  if (priorJournal.rows.length > 0) {
+    const prior = await postJournal(tx, journalInput);
+    return prior.id;
+  }
+
+  if (amount > BigInt(String(row.pending))) {
+    throw new AppError(409, 'PAYOUT_EXCEEDS_PENDING', 'مبلغ تسویه از درآمد در انتظار تسویه بیشتر است.');
+  }
+
+  const posted = await postJournal(tx, journalInput);
   if (!posted.created) return posted.id;
   const journalId = posted.id;
 
