@@ -165,7 +165,7 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
     const quoteObservedAt = new Date();
     const quoteValidUntil = new Date(quoteObservedAt.getTime() + 5 * 60_000);
     const fxQuoteRes = await request(app)
-      .post('/api/v1/accounting/fx-rates')
+      .post('/api/v1/ledger/accounting/fx-rates')
       .set('Authorization', `Bearer ${financeAdminRes.body.data.sessionToken}`)
       .send({
         rate: '1.000000000000000000',
@@ -179,7 +179,7 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
     expect(fxQuoteRes.body.data.rate.validUntil).toBeDefined();
 
     const expiredFxQuoteRes = await request(app)
-      .post('/api/v1/accounting/fx-rates')
+      .post('/api/v1/ledger/accounting/fx-rates')
       .set('Authorization', `Bearer ${financeAdminRes.body.data.sessionToken}`)
       .send({
         rate: '1.000000000000000000',
