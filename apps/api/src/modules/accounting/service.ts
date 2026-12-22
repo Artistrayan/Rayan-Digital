@@ -28,7 +28,12 @@ function positiveMinor(value: string, field: string): bigint {
   return BigInt(value);
 }
 
-export function assertBalancedJournalLines(lines: JournalLineInput[]): void {
+export function stableMetadataJson(value: unknown): string {
+  const parsed = typeof value === 'string' ? JSON.parse(value) as Record<string, unknown> : (value ?? {}) as Record<string, unknown>;
+  return JSON.stringify(Object.fromEntries(Object.entries(parsed).sort(([a], [b]) => a.localeCompare(b))));
+}
+
+function assertBalancedJournalLines(lines: JournalLineInput[]): void {
   if (lines.length < 2) {
     throw new AppError(400, 'INVALID_JOURNAL_LINES', 'سند حسابداری باید حداقل دو ردیف داشته باشد.');
   }
@@ -79,7 +84,7 @@ async function postJournal(
       prior.reference_type !== input.referenceType ||
       prior.reference_id !== input.referenceId ||
       prior.description !== input.description ||
-      JSON.stringify(typeof prior.metadata === 'string' ? JSON.parse(String(prior.metadata)) : (prior.metadata ?? {})) !== JSON.stringify(input.metadata ?? {})
+      stableMetadataJson(prior.metadata) !== stableMetadataJson(input.metadata ?? {})
     ) {
       throw new AppError(409, 'JOURNAL_IDEMPOTENCY_CONFLICT', 'کلید تکرار سند با عملیات مالی دیگری استفاده شده است.');
     }
@@ -381,7 +386,7 @@ export async function recordVerifiedSellerRefund(
       row.currency_code !== input.currencyCode ||
       row.reference_type !== 'verified_seller_refund' ||
       row.reference_id !== input.refundReference ||
-      JSON.stringify(typeof row.metadata === 'string' ? JSON.parse(String(row.metadata)) : (row.metadata ?? {})) !== JSON.stringify({
+      stableMetadataJson(row.metadata) !== stableMetadataJson({
         sellerId: input.sellerId,
         orderId: input.orderId,
         orderItemId: input.orderItemId,
@@ -538,7 +543,7 @@ export async function reverseAccountingJournal(
   `);
   if (priorReversal.rows.length > 0) {
     const prior = priorReversal.rows[0] as Record<string, unknown>;
-    const priorMetadata = typeof prior.metadata === 'string' ? JSON.parse(String(prior.metadata)) : (prior.metadata ?? {});
+    const priorMetadata = typeof prior.metadata === 'string' ? JSON.parse(String(prior.metadata)) as Record<string, unknown> : (prior.metadata ?? {}) as Record<string, unknown>;
     if (prior.idempotency_key !== input.idempotencyKey || priorMetadata.reason !== input.reason.trim()) {
       throw new AppError(409, 'JOURNAL_ALREADY_REVERSED', 'این سند قبلاً با یک سند معکوس دیگر بسته شده است.');
     }
