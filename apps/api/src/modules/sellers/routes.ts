@@ -210,7 +210,7 @@ sellersRouter.patch('/me/shop', requireAuth, requirePermission('seller:manage_sh
 
 sellersRouter.get('/admin/list', requireAuth, requirePermission('admin:sellers_review'), async (_req, res, next) => {
   try {
-    const list = await db.select().from(sellers).orderBy(desc(sellers.createdAt));
+    const list = await db.select().from(sellers).where(eq(sellers.isTestFixture, false)).orderBy(desc(sellers.createdAt));
     sendSuccess(res, { sellers: list });
   } catch (err) {
     next(err);
