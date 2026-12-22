@@ -163,6 +163,7 @@ export const sellers = pgTable(
     kycStatus: text('kyc_status').notNull().default('submitted'),
     status: text('status').notNull().default('pending_review'),
     isPlatformStore: boolean('is_platform_store').notNull().default(false),
+    isTestFixture: boolean('is_test_fixture').notNull().default(false),
     commissionBps: integer('commission_bps').notNull().default(1000),
     reviewNote: text('review_note'),
     reviewedBy: integer('reviewed_by').references(() => users.id, { onDelete: 'set null' }),
@@ -173,6 +174,7 @@ export const sellers = pgTable(
   (table) => [
     index('sellers_status_idx').on(table.status),
     index('sellers_kyc_status_idx').on(table.kycStatus),
+    index('sellers_test_fixture_idx').on(table.isTestFixture),
   ],
 );
 
