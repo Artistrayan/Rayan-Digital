@@ -73,6 +73,8 @@ interface AccountingJournalRow {
   status: string;
   postedAt: string | null;
   createdAt: string;
+  reversalOf: number | null;
+  reversedByJournalId: number | null;
   lines: Array<{
     accountCode: string;
     accountName: string;
@@ -953,6 +955,8 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
                       <p className="font-semibold text-slate-900">{journal.journalNumber} · {journal.currencyCode}</p>
                       <p className="mt-1 text-xs text-slate-500">{journal.description} · {journal.referenceType ?? 'بدون مرجع'}</p>
                       {journal.referenceId && <p className="text-xs text-slate-500">مرجع: {journal.referenceId}</p>}
+                      {journal.reversalOf && <p className="text-xs text-amber-700">سند معکوسِ سند #{journal.reversalOf}</p>}
+                      {journal.reversedByJournalId && <p className="text-xs text-amber-700">این سند با سند #{journal.reversedByJournalId} معکوس شده است.</p>}
                     </div>
                     <div className="text-left">
                       <p className="text-xs text-slate-500">سند #{journal.id} · {journal.status}</p>
@@ -981,7 +985,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
                       </tbody>
                     </table>
                   </div>
-                  {session?.permissions.includes('admin:ledger_post') && (
+                  {session?.permissions.includes('admin:ledger_post') && !journal.reversedByJournalId && (
                     <div className="border-t border-slate-100 pt-3">
                       {reversalJournalId === journal.id ? (
                         <div className="flex flex-wrap gap-2">
