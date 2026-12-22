@@ -1,4 +1,4 @@
-import { AlertTriangle, BadgeCheck, Clock3, Coins, Scale, ShieldCheck, Star } from 'lucide-react';
+import { AlertTriangle, Clock3, Coins, Scale, ShieldCheck, Star } from 'lucide-react';
 
 const sections = [
   {
