@@ -5,7 +5,7 @@ import {
   type DeliveryType,
   type ProductType,
 } from '../../packages/contracts/index.ts';
-import { apiRequest, ApiClientError, formatUSD, type AuthSessionState } from '../lib/api.ts';
+import { apiRequest, ApiClientError, type AuthSessionState } from '../lib/api.ts';
 import type { CategoryDto } from './StorefrontView.tsx';
 
 interface SellerDto {
