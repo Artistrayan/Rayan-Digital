@@ -23,6 +23,7 @@ import {
   orderItems,
   orders,
   payoutRequests,
+  paymentTransactions,
   pool,
   products,
   refundRequests,
@@ -413,6 +414,35 @@ describe('Rayan Digital Market PostgreSQL Concurrency, Lifecycle & Hardening Tes
     // Unauthenticated notifications must return 401
     const unauthNotif = await request(app).get('/api/v1/notifications');
     expect(unauthNotif.status).toBe(401);
+
+    // The legacy bank adapter may be configured, but checkout must remain
+    // disabled under the current USD/USDT-only policy.
+    const paymentProviderStatus = await request(app).get('/api/v1/payments/provider-status');
+    expect(paymentProviderStatus.status).toBe(200);
+    expect(paymentProviderStatus.body.data.checkoutEnabled).toBe(false);
+    expect(paymentProviderStatus.body.data.disabledReason).toBe('IRR_CHECKOUT_DISABLED_USDT_ESCROW_NOT_CONFIGURED');
+
+    const [legacyOrder] = await db.insert(orders).values({
+      orderNumber: `RDM-LEGACY-${runId}`,
+      buyerId: buyer1Id!,
+      status: 'pending_payment',
+      paymentStatus: 'unpaid',
+      subtotalIrr: 1000,
+      totalIrr: 1000,
+      idempotencyKey: `conc_legacy_payment_${runId}`,
+    }).returning();
+    createdOrderIds.push(legacyOrder.id);
+
+    const legacyPaymentAttempt = await request(app)
+      .post('/api/v1/payments/initiate')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ orderId: legacyOrder.id, idempotencyKey: `conc_legacy_payment_attempt_${runId}` });
+    expect(legacyPaymentAttempt.status).toBe(503);
+    expect(legacyPaymentAttempt.body.error.code).toBe('IRR_CHECKOUT_DISABLED');
+    const [paymentReservation] = await db.select({ id: paymentTransactions.id })
+      .from(paymentTransactions)
+      .where(eq(paymentTransactions.orderId, legacyOrder.id)).limit(1);
+    expect(paymentReservation).toBeUndefined();
 
     // Authenticated notifications preferences & honest provider status
     const statusRes = await request(app)
