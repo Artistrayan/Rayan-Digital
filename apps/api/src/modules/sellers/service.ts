@@ -22,7 +22,7 @@ export async function applyAsSeller(
     shopSlug: string;
     description: string;
     nationalId: string;
-    shebaNumber: string;
+    shebaNumber?: string;
     supportPhone: string;
   },
   req: Request,
@@ -55,7 +55,7 @@ export async function applyAsSeller(
       shopSlug: input.shopSlug,
       description: input.description,
       nationalId: input.nationalId,
-      shebaNumber: input.shebaNumber,
+      shebaNumber: input.shebaNumber || null,
       supportPhone: input.supportPhone,
       kycStatus: 'submitted',
       status: 'pending_review',
