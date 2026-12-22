@@ -405,139 +405,18 @@ export async function recordPartialRefundReversalInLedger(
 }
 
 export async function createSellerPayoutRequest(
-  userId: number,
-  input: { amountIrr: number; idempotencyKey: string },
-  req: Request,
-) {
-  // Legacy payout requests are IRR/bank-account based. The current marketplace
-  // policy is USD-priced with USDT/TRC20 settlement through an independent escrow
-  // rail, which is not configured. Never create a misleading or withdrawable
-  // legacy request while that rail is unavailable.
+  _userId: number,
+  _input: { amountIrr: number; idempotencyKey: string },
+  _req: Request,
+): Promise<never> {
+  // The legacy implementation created an IRR bank payout and could reserve
+  // seller funds even though the current policy requires USD accounting and
+  // USDT/TRC20 settlement through an independent escrow rail.
   throw new AppError(
     503,
     'USDT_PAYOUT_RAIL_NOT_CONFIGURED',
     'درخواست برداشت تا اتصال و تأیید مسیر امن تسویه USDT روی TRON غیرفعال است؛ هیچ برداشت ریالی یا بانکی ثبت نمی‌شود.',
   );
-  const [seller] = await db.select().from(sellers).where(eq(sellers.userId, userId)).limit(1);
-  if (!seller || seller.status !== 'approved') {
-    throw new AppError(403, 'SELLER_NOT_APPROVED', 'فقط فروشندگان تأییدشده مجاز به ثبت درخواست تسویه هستند.');
-  }
-
-  if (input.amountIrr < appConfig.minPayoutAmountIrr) {
-    throw new AppError(
-      400,
-      'MIN_PAYOUT_NOT_MET',
-      `حداقل مبلغ درخواست تسویه ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(appConfig.minPayoutAmountIrr / 100)} است.`,
-    );
-  }
-
-  const existingIdem = await db
-    .select()
-    .from(payoutRequests)
-    .where(eq(payoutRequests.idempotencyKey, input.idempotencyKey))
-    .limit(1);
-
-  if (existingIdem.length > 0) {
-    if (existingIdem[0].sellerId !== seller.id || existingIdem[0].requestedBy !== userId) {
-      throw new AppError(
-        409,
-        'IDEMPOTENCY_KEY_CONFLICT',
-        'این کلید تسویه قبلاً توسط حساب یا فروشگاه دیگری استفاده شده است.',
-      );
-    }
-    return existingIdem[0];
-  }
-
-  const payoutResult = await db.transaction(async (tx) => {
-    // Serialize this idempotency key globally before taking the seller lock.
-    // The same key may be raced by two different sellers, so a seller-row lock
-    // alone would not protect the globally unique key.
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${`payout-idempotency:${input.idempotencyKey}`}, 0))`,
-    );
-
-    // Serialize payout balance checks and idempotency retries for this seller.
-    const [lockedSeller] = await tx
-      .select({ id: sellers.id })
-      .from(sellers)
-      .where(eq(sellers.id, seller.id))
-      .for('update');
-
-    if (!lockedSeller) {
-      throw new AppError(404, 'SELLER_NOT_FOUND', 'فروشنده یافت نشد.');
-    }
-
-    // The preflight idempotency lookup above is only a fast path. Recheck
-    // after acquiring the seller lock so concurrent requests using the same
-    // key return the first committed payout instead of racing into a unique
-    // constraint error or creating a second hold.
-    const [existingInTx] = await tx
-      .select()
-      .from(payoutRequests)
-      .where(eq(payoutRequests.idempotencyKey, input.idempotencyKey))
-      .limit(1);
-
-    if (existingInTx) {
-      if (existingInTx.sellerId !== seller.id || existingInTx.requestedBy !== userId) {
-        throw new AppError(
-          409,
-          'IDEMPOTENCY_KEY_CONFLICT',
-          'این کلید تسویه قبلاً توسط حساب یا فروشگاه دیگری استفاده شده است.',
-        );
-      }
-      return { payout: existingInTx, created: false };
-    }
-
-    // Use the same account lock as sales and refund ledger writes before
-    // calculating the spendable balance.
-    await lockLedgerAccountsInTx(tx, [{ accountScope: 'seller', sellerId: seller.id }]);
-    const balance = await getLatestBalanceInTx(tx, 'seller', seller.id);
-    if (balance < input.amountIrr) {
-      throw new AppError(400, 'INSUFFICIENT_BALANCE', 'موجودی قابل تسویه شما کافی نیست.');
-    }
-
-    const [created] = await tx
-      .insert(payoutRequests)
-      .values({
-        sellerId: seller.id,
-        requestedBy: userId,
-        amountIrr: input.amountIrr,
-        currencyCode: 'IRR',
-        amountMinor: input.amountIrr,
-        settlementCurrencyCode: 'IRR',
-        settlementAmountMinor: String(input.amountIrr),
-        shebaSnapshot: seller.shebaNumber,
-        status: 'pending',
-        idempotencyKey: input.idempotencyKey,
-      })
-      .returning();
-
-    await appendImmutableLedgerEntry(tx, {
-      sellerId: seller.id,
-      accountScope: 'seller',
-      entryType: 'payout_hold_debit',
-      direction: 'debit',
-      amountIrr: input.amountIrr,
-      payoutRequestId: created.id,
-      idempotencyKey: `payout_hold:${created.id}`,
-      description: `مسدودسازی مبلغ برای درخواست تسویه #${created.id}`,
-    });
-
-    return { payout: created, created: true };
-  });
-
-  if (payoutResult.created) {
-    await recordAuditLog({
-      actorUserId: userId,
-      action: 'payout.requested',
-      targetType: 'payout_request',
-      targetId: payoutResult.payout.id,
-      metadata: { amountIrr: payoutResult.payout.amountIrr, sellerId: seller.id },
-      req,
-    });
-  }
-
-  return payoutResult.payout;
 }
 
 export async function adminReviewPayoutRequest(
@@ -550,13 +429,17 @@ export async function adminReviewPayoutRequest(
   },
   req: Request,
 ) {
-  if (input.action === 'approve_and_settle') {
+  // An administrator's click or a manually entered reference is not proof
+  // that funds moved. Until chain verification is integrated, only rejection
+  // (which releases an existing legacy hold) is permitted.
+  if (input.action !== 'reject') {
     throw new AppError(
       409,
       'VERIFIED_CHAIN_PAYOUT_REQUIRED',
       'تأیید مدیر به‌تنهایی اثبات انتقال وجه نیست. تسویه فقط پس از انتقال واقعی USDT و تأیید مستقل تراکنش زنجیره مجاز خواهد بود.',
     );
   }
+
   const result = await db.transaction(async (tx) => {
     const [payout] = await tx
       .select()
@@ -572,42 +455,10 @@ export async function adminReviewPayoutRequest(
       throw new AppError(409, 'PAYOUT_ALREADY_PROCESSED', 'این درخواست تسویه قبلاً پردازش شده است.');
     }
 
-    if (input.action === 'reject') {
-      const [updated] = await tx
-        .update(payoutRequests)
-        .set({
-          status: 'rejected',
-          adminNote: input.adminNote ?? null,
-          reviewedBy: reviewerId,
-          reviewedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(payoutRequests.id, payoutId))
-        .returning();
-
-      await appendImmutableLedgerEntry(tx, {
-        sellerId: payout.sellerId,
-        accountScope: 'seller',
-        entryType: 'payout_released_credit',
-        direction: 'credit',
-        amountIrr: payout.amountIrr,
-        payoutRequestId: payout.id,
-        idempotencyKey: `payout_release:${payout.id}`,
-        description: `بازگشت مبلغ مسدودی بابت رد درخواست تسویه #${payout.id}`,
-      });
-
-      return updated;
-    }
-
-    if (!input.bankReference || input.bankReference.trim().length < 4) {
-      throw new AppError(400, 'BANK_REFERENCE_REQUIRED', 'شماره پیگیری بانکی برای تسویه الزامی است.');
-    }
-
     const [updated] = await tx
       .update(payoutRequests)
       .set({
-        status: 'settled',
-        bankReference: input.bankReference.trim(),
+        status: 'rejected',
         adminNote: input.adminNote ?? null,
         reviewedBy: reviewerId,
         reviewedAt: new Date(),
@@ -616,15 +467,26 @@ export async function adminReviewPayoutRequest(
       .where(eq(payoutRequests.id, payoutId))
       .returning();
 
+    await appendImmutableLedgerEntry(tx, {
+      sellerId: payout.sellerId,
+      accountScope: 'seller',
+      entryType: 'payout_released_credit',
+      direction: 'credit',
+      amountIrr: payout.amountIrr,
+      payoutRequestId: payout.id,
+      idempotencyKey: `payout_release:${payout.id}`,
+      description: `بازگشت مبلغ مسدودی بابت رد درخواست تسویه #${payout.id}`,
+    });
+
     return updated;
   });
 
   await recordAuditLog({
     actorUserId: reviewerId,
-    action: `payout.${input.action}`,
+    action: 'payout.reject',
     targetType: 'payout_request',
     targetId: payoutId,
-    metadata: { bankReference: input.bankReference },
+    metadata: { adminNote: input.adminNote ?? null },
     req,
   });
 
