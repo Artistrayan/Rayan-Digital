@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { createApiApp } from '../apps/api/src/app.ts';
 import { db, categories, licenseKeys, orders, pool, products, sellers, users } from '../packages/database/index.ts';
 import { listPublicProducts } from '../apps/api/src/modules/products/service.ts';
+import { assignRoleToUser } from '../apps/api/src/modules/rbac/service.ts';
 
 
 const app = createApiApp();
@@ -13,6 +14,7 @@ const testEmail = `vitest.user.${runId}@example.com`;
 const testShopSlug = `vitest-shop-${runId}`;
 
 let createdUserId: number | null = null;
+let secondaryUserId: number | null = null;
 let sessionToken = '';
 let testInventoryProductId: number | null = null;
 let originalInventoryDeliveryType: string | null = null;
@@ -51,6 +53,9 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
       // restrict deletion. Archive the test seller and user instead.
       await db.update(sellers).set({ isTestFixture: true }).where(eq(sellers.userId, createdUserId));
       await db.update(users).set({ isTestFixture: true }).where(eq(users.id, createdUserId));
+    }
+    if (secondaryUserId) {
+      await db.delete(users).where(eq(users.id, secondaryUserId));
     }
     await pool.end();
   });
@@ -145,6 +150,45 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
 
     expect(sellerRes.status).toBe(201);
     expect(sellerRes.body.data.seller.status).toBe('pending_review');
+
+    // The accounting quote API records USD -> USDT only, with source,
+    // observation time, and an explicit future expiry.
+    const financeAdminRes = await request(app).post('/api/v1/auth/register').send({
+      email: `vitest.finance-admin.${runId}@example.com`,
+      password: 'TestPassword#2026',
+      fullName: 'مدیر مالی تست',
+    });
+    expect(financeAdminRes.status).toBe(201);
+    secondaryUserId = financeAdminRes.body.data.user.id;
+    await assignRoleToUser(secondaryUserId!, 'super_admin', createdUserId!);
+
+    const quoteObservedAt = new Date();
+    const quoteValidUntil = new Date(quoteObservedAt.getTime() + 5 * 60_000);
+    const fxQuoteRes = await request(app)
+      .post('/api/v1/accounting/fx-rates')
+      .set('Authorization', `Bearer ${financeAdminRes.body.data.sessionToken}`)
+      .send({
+        rate: '1.000000000000000000',
+        source: 'CI test quote provider',
+        observedAt: quoteObservedAt.toISOString(),
+        validUntil: quoteValidUntil.toISOString(),
+      });
+    expect(fxQuoteRes.status).toBe(201);
+    expect(fxQuoteRes.body.data.rate.baseCurrencyCode).toBe('USD');
+    expect(fxQuoteRes.body.data.rate.quoteCurrencyCode).toBe('USDT');
+    expect(fxQuoteRes.body.data.rate.validUntil).toBeDefined();
+
+    const expiredFxQuoteRes = await request(app)
+      .post('/api/v1/accounting/fx-rates')
+      .set('Authorization', `Bearer ${financeAdminRes.body.data.sessionToken}`)
+      .send({
+        rate: '1.000000000000000000',
+        source: 'Expired CI quote',
+        observedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+        validUntil: new Date(Date.now() - 1_000).toISOString(),
+      });
+    expect(expiredFxQuoteRes.status).toBe(400);
+    expect(expiredFxQuoteRes.body.error.code).toBe('INVALID_FX_VALIDITY');
 
     const [sampleProduct] = await db
       .select()
