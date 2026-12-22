@@ -68,7 +68,7 @@ async function postJournal(
 ): Promise<{ id: number; created: boolean }> {
   assertBalancedJournalLines(input.lines);
   const existing = await tx.execute(sql`
-    SELECT id, currency_code, reference_type, reference_id, description
+    SELECT id, currency_code, reference_type, reference_id, description, metadata
     FROM accounting_journals WHERE idempotency_key = ${input.idempotencyKey}
     LIMIT 1
   `);
@@ -78,7 +78,8 @@ async function postJournal(
       prior.currency_code !== input.currencyCode ||
       prior.reference_type !== input.referenceType ||
       prior.reference_id !== input.referenceId ||
-      prior.description !== input.description
+      prior.description !== input.description ||
+      JSON.stringify(typeof prior.metadata === 'string' ? JSON.parse(String(prior.metadata)) : (prior.metadata ?? {})) !== JSON.stringify(input.metadata ?? {})
     ) {
       throw new AppError(409, 'JOURNAL_IDEMPOTENCY_CONFLICT', 'کلید تکرار سند با عملیات مالی دیگری استفاده شده است.');
     }
@@ -371,7 +372,7 @@ export async function recordVerifiedSellerRefund(
   }
 
   const prior = await tx.execute(sql`
-    SELECT id, currency_code, reference_type, reference_id, description
+    SELECT id, currency_code, reference_type, reference_id, description, metadata
     FROM accounting_journals WHERE idempotency_key = ${input.idempotencyKey} LIMIT 1
   `);
   if (prior.rows.length > 0) {
@@ -379,7 +380,16 @@ export async function recordVerifiedSellerRefund(
     if (
       row.currency_code !== input.currencyCode ||
       row.reference_type !== 'verified_seller_refund' ||
-      row.reference_id !== input.refundReference
+      row.reference_id !== input.refundReference ||
+      JSON.stringify(typeof row.metadata === 'string' ? JSON.parse(String(row.metadata)) : (row.metadata ?? {})) !== JSON.stringify({
+        sellerId: input.sellerId,
+        orderId: input.orderId,
+        orderItemId: input.orderItemId,
+        refundEvidenceRef: input.refundEvidenceRef,
+        grossRefundMinor: gross.toString(),
+        sellerNetRefundMinor: sellerNet.toString(),
+        commissionRefundMinor: commission.toString(),
+      })
     ) {
       throw new AppError(409, 'REFUND_IDEMPOTENCY_CONFLICT', 'کلید تکرار بازپرداخت با سند دیگری استفاده شده است.');
     }
@@ -523,13 +533,14 @@ export async function reverseAccountingJournal(
   }
 
   const priorReversal = await tx.execute(sql`
-    SELECT id, idempotency_key FROM accounting_journals
+    SELECT id, idempotency_key, metadata FROM accounting_journals
     WHERE reversal_of = ${input.journalId} LIMIT 1
   `);
   if (priorReversal.rows.length > 0) {
     const prior = priorReversal.rows[0] as Record<string, unknown>;
-    if (prior.idempotency_key !== input.idempotencyKey) {
-      throw new AppError(409, 'JOURNAL_ALREADY_REVERSED', 'این سند قبلاً با یک سند معکوس بسته شده است.');
+    const priorMetadata = typeof prior.metadata === 'string' ? JSON.parse(String(prior.metadata)) : (prior.metadata ?? {});
+    if (prior.idempotency_key !== input.idempotencyKey || priorMetadata.reason !== input.reason.trim()) {
+      throw new AppError(409, 'JOURNAL_ALREADY_REVERSED', 'این سند قبلاً با یک سند معکوس دیگر بسته شده است.');
     }
     return Number(prior.id);
   }
