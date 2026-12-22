@@ -6,10 +6,11 @@ import { NotificationsModal } from './components/NotificationsModal.tsx';
 import { CartDrawer, OrdersView } from './components/OrdersCartDrawer.tsx';
 import { SellerPortalView } from './components/SellerPortalView.tsx';
 import { StorefrontView } from './components/StorefrontView.tsx';
+import { MarketplaceRulesView } from './components/MarketplaceRulesView.tsx';
 import { apiRequest, clearAuthTokens, setAuthTokens, type AuthSessionState } from './lib/api.ts';
 import { logOutFirebase } from './lib/firebase.ts';
 
-type ActiveTab = 'store' | 'orders' | 'seller' | 'admin';
+type ActiveTab = 'store' | 'orders' | 'seller' | 'admin' | 'rules';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('store');
@@ -133,6 +134,9 @@ export default function App() {
             <button type="button" onClick={() => selectTab('seller')} className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${activeTab === 'seller' ? 'text-slate-900 underline underline-offset-8' : ''}`}>
               پنل فروشندگان
             </button>
+            <button type="button" onClick={() => selectTab('rules')} className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${activeTab === 'rules' ? 'text-slate-900 underline underline-offset-8' : ''}`}>
+              قوانین بازار
+            </button>
             <button type="button" onClick={() => selectTab('admin')} className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${activeTab === 'admin' ? 'text-slate-900 underline underline-offset-8' : ''}`}>
               مدیریت
             </button>
@@ -175,6 +179,7 @@ export default function App() {
               <button type="button" onClick={() => selectTab('store')} className="text-right">فروشگاه</button>
               <button type="button" onClick={() => selectTab('orders')} className="text-right">سفارش‌ها</button>
               <button type="button" onClick={() => selectTab('seller')} className="text-right">پنل فروشندگان</button>
+              <button type="button" onClick={() => selectTab('rules')} className="text-right">قوانین بازار</button>
               <button type="button" onClick={() => selectTab('admin')} className="text-right">مدیریت</button>
               <button
                 type="button"
@@ -213,11 +218,13 @@ export default function App() {
           <SellerPortalView session={session} onRequireAuth={() => setAuthModalOpen(true)} />
         )}
         {activeTab === 'admin' && <AdminPortalView session={session} />}
+        {activeTab === 'rules' && <MarketplaceRulesView />}
       </main>
 
       <footer className="mt-16 border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-6 text-xs text-slate-500">
           <span>Rayan Digital Market — هسته بازار محصولات دیجیتال</span>
+          <button type="button" onClick={() => selectTab('rules')} className="hover:text-slate-900">قوانین خرید، فروش و رسیدگی به اختلافات</button>
           <a href="/api/v1/openapi.json" target="_blank" rel="noreferrer" className="hover:text-slate-900">
             مستندات OpenAPI (/api/v1/openapi.json)
           </a>
