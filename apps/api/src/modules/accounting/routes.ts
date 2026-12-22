@@ -81,7 +81,8 @@ accountingRouter.get('/seller-books', ...adminRead, async (req, res, next) => {
              settled_income_minor::text AS "settledIncomeMinor",
              updated_at AS "updatedAt"
       FROM seller_financial_book_report
-      WHERE ${sellerId}::integer IS NULL OR seller_id = ${sellerId}
+      WHERE (${sellerId}::integer IS NULL OR seller_id = ${sellerId})
+        AND NOT EXISTS (SELECT 1 FROM sellers s WHERE s.id = seller_financial_book_report.seller_id AND s.is_test_fixture = true)
       ORDER BY seller_id, currency_code
     `);
     sendSuccess(res, { books: result.rows });
@@ -137,6 +138,7 @@ accountingRouter.get('/seller-books/:sellerId/entries', ...adminRead, async (req
              e.description, e.metadata, e.created_at AS "createdAt"
       FROM seller_financial_ledger_entries e
       JOIN accounting_journals j ON j.id = e.journal_id
+      JOIN sellers s ON s.id = e.seller_id AND s.is_test_fixture = false
       WHERE e.seller_id = ${sellerId} AND e.currency_code = ${currencyCode}
       ORDER BY e.created_at DESC, e.id DESC
       LIMIT 500
@@ -215,6 +217,11 @@ accountingRouter.get('/journals', ...adminRead, async (req, res, next) => {
       FROM accounting_journals j
       LEFT JOIN accounting_journal_lines l ON l.journal_id = j.id
       LEFT JOIN accounting_accounts a ON a.id = l.account_id
+      WHERE j.idempotency_key NOT LIKE 'test-%'
+        AND j.idempotency_key NOT LIKE 'reverse-test-%'
+        AND COALESCE(j.reference_type, '') NOT LIKE 'test%'
+        AND COALESCE(j.metadata->>'test_fixture', 'false') <> 'true'
+        AND COALESCE(j.metadata->>'test_fixture_reversal', 'false') <> 'true'
       GROUP BY j.id
       ORDER BY j.effective_at DESC, j.id DESC
       LIMIT ${limit}
