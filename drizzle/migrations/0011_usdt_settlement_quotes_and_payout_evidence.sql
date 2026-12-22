@@ -34,11 +34,14 @@ ALTER TABLE payout_requests
   DROP CONSTRAINT IF EXISTS payout_requests_network_fee_currency_fk,
   DROP CONSTRAINT IF EXISTS payout_requests_network_fee_nonnegative_ck,
   DROP CONSTRAINT IF EXISTS payout_requests_network_destination_ck,
-  DROP CONSTRAINT IF EXISTS payout_requests_chain_evidence_ck;
+  DROP CONSTRAINT IF EXISTS payout_requests_chain_evidence_ck,
+  DROP CONSTRAINT IF EXISTS payout_requests_status_ck;
 
 ALTER TABLE payout_requests
   ADD CONSTRAINT payout_settlement_currency_ck
     CHECK (settlement_currency_code IN ('IRR','USD','USDT')),
+  ADD CONSTRAINT payout_requests_status_ck
+    CHECK (status IN ('pending','reviewing','approved','processing','paid','settled','rejected','failed','cancelled')),
   ADD CONSTRAINT payout_requests_network_fee_currency_fk
     FOREIGN KEY (network_fee_currency_code) REFERENCES accounting_currencies(code) ON DELETE RESTRICT,
   ADD CONSTRAINT payout_requests_network_fee_nonnegative_ck
