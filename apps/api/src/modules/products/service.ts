@@ -175,8 +175,9 @@ export async function createProductRecord(
     description: string;
     productType: string;
     deliveryType: string;
-    priceIrr: number;
-    compareAtPriceIrr?: number | null;
+    priceCurrencyCode: 'IRR' | 'USD';
+    priceAmountMinor: number;
+    compareAtPriceAmountMinor?: number | null;
     isPlatformOwned?: boolean;
     attributes: Record<string, unknown>;
     autoPayloadTemplate?: string;
@@ -240,8 +241,11 @@ export async function createProductRecord(
       description: input.description,
       productType: input.productType,
       deliveryType: input.deliveryType,
-      priceIrr: input.priceIrr,
-      compareAtPriceIrr: input.compareAtPriceIrr ?? null,
+      priceIrr: input.priceAmountMinor,
+      compareAtPriceIrr: input.compareAtPriceAmountMinor ?? null,
+      priceCurrencyCode: input.priceCurrencyCode,
+      priceAmountMinor: input.priceAmountMinor,
+      compareAtPriceAmountMinor: input.compareAtPriceAmountMinor ?? null,
       status: initialStatus,
       attributes: attrCheck.sanitized,
       autoPayloadTemplate: input.autoPayloadTemplate
