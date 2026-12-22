@@ -331,3 +331,167 @@ export async function recordVerifiedSellerPayout(
   `);
   return journalId;
 }
+
+
+/**
+ * Creates a new immutable reversal journal and linked seller-ledger movements.
+ * It never edits or deletes the source document. A reversal is rejected if it
+ * would make a seller's pending or settled income negative.
+ */
+export async function reverseAccountingJournal(
+  tx: LedgerTx,
+  input: {
+    journalId: number;
+    idempotencyKey: string;
+    reason: string;
+  },
+): Promise<number> {
+  if (!Number.isSafeInteger(input.journalId) || input.journalId <= 0 || input.reason.trim().length < 5) {
+    throw new AppError(400, 'INVALID_REVERSAL_REQUEST', 'شناسه سند و علت اصلاح معتبر الزامی است.');
+  }
+
+  const sourceResult = await tx.execute(sql`
+    SELECT id, journal_number, currency_code, status, reversal_of
+    FROM accounting_journals WHERE id = ${input.journalId}
+    FOR UPDATE
+  `);
+  const source = sourceResult.rows[0] as Record<string, unknown> | undefined;
+  if (!source || source.status !== 'posted') {
+    throw new AppError(404, 'JOURNAL_NOT_FOUND', 'سند حسابداری قطعی یافت نشد.');
+  }
+
+  const priorReversal = await tx.execute(sql`
+    SELECT id, idempotency_key FROM accounting_journals
+    WHERE reversal_of = ${input.journalId} LIMIT 1
+  `);
+  if (priorReversal.rows.length > 0) {
+    const prior = priorReversal.rows[0] as Record<string, unknown>;
+    if (prior.idempotency_key !== input.idempotencyKey) {
+      throw new AppError(409, 'JOURNAL_ALREADY_REVERSED', 'این سند قبلاً با یک سند معکوس بسته شده است.');
+    }
+    return Number(prior.id);
+  }
+
+  const sourceLinesResult = await tx.execute(sql`
+    SELECT a.account_code, l.seller_id,
+           l.debit_minor::text AS debit_minor,
+           l.credit_minor::text AS credit_minor,
+           COALESCE(l.memo, '') AS memo
+    FROM accounting_journal_lines l
+    JOIN accounting_accounts a ON a.id = l.account_id
+    WHERE l.journal_id = ${input.journalId}
+    ORDER BY l.id
+  `);
+  const sourceLines = sourceLinesResult.rows as Array<Record<string, unknown>>;
+  if (sourceLines.length < 2) {
+    throw new AppError(409, 'JOURNAL_LINES_MISSING', 'سند مبدا ردیف‌های کافی برای معکوس‌سازی ندارد.');
+  }
+
+  const sourceLedgerResult = await tx.execute(sql`
+    SELECT e.id, e.book_id, e.seller_id, e.currency_code, e.direction,
+           e.amount_minor::text AS amount_minor,
+           e.pending_delta_minor::text AS pending_delta_minor,
+           e.settled_delta_minor::text AS settled_delta_minor,
+           e.idempotency_key
+    FROM seller_financial_ledger_entries e
+    WHERE e.journal_id = ${input.journalId}
+    ORDER BY e.id
+  `);
+  const sourceLedger = sourceLedgerResult.rows as Array<Record<string, unknown>>;
+
+  const sellerNetById = new Map<number, bigint>();
+  for (const entry of sourceLedger) {
+    const sellerId = Number(entry.seller_id);
+    const amount = BigInt(String(entry.amount_minor));
+    const signed = entry.direction === 'in' ? amount : -amount;
+    sellerNetById.set(sellerId, (sellerNetById.get(sellerId) ?? 0n) + signed);
+  }
+
+  const reversalLines: JournalLineInput[] = [];
+  for (const line of sourceLines) {
+    if (line.account_code !== '2000' || line.seller_id != null) {
+      reversalLines.push({
+        accountCode: String(line.account_code),
+        sellerId: line.seller_id == null ? null : Number(line.seller_id),
+        debitMinor: String(line.credit_minor),
+        creditMinor: String(line.debit_minor),
+        memo: `معکوس سند #${input.journalId}: ${String(line.memo)}`,
+      });
+      continue;
+    }
+
+    // Legacy seller-payable control lines did not carry seller IDs. Recover
+    // their sub-ledger split from the immutable movements of the source journal.
+    const sellers = [...sellerNetById.entries()].filter(([, net]) => net !== 0n);
+    const sourceNet = BigInt(String(line.credit_minor)) - BigInt(String(line.debit_minor));
+    const sellerNet = sellers.reduce((sum, [, net]) => sum + net, 0n);
+    if (sellerNet !== sourceNet || sellers.length === 0) {
+      throw new AppError(409, 'SELLER_SUBLEDGER_RECONCILIATION_FAILED', 'تفکیک حساب پرداختنی فروشندگان با دفتر معین سند مبدا مطابقت ندارد.');
+    }
+    for (const [sellerId, net] of sellers.sort(([a], [b]) => a - b)) {
+      reversalLines.push({
+        accountCode: '2000',
+        sellerId,
+        debitMinor: net > 0n ? net.toString() : '0',
+        creditMinor: net < 0n ? (-net).toString() : '0',
+        memo: `معکوس حساب فروشنده #${sellerId} از سند #${input.journalId}`,
+      });
+    }
+  }
+
+  const posted = await postJournal(tx, {
+    currencyCode: String(source.currency_code) as FinancialCurrency,
+    referenceType: 'journal_reversal',
+    referenceId: String(input.journalId),
+    description: `سند معکوس #${input.journalId} — ${input.reason.trim()}`,
+    idempotencyKey: input.idempotencyKey,
+    metadata: { reversesJournalId: input.journalId, reason: input.reason.trim() },
+    lines: reversalLines,
+  });
+  if (!posted.created) return posted.id;
+
+  // Positive pending reversals are applied first so the book never temporarily
+  // crosses below zero while reversing a multi-line sale.
+  const sortedLedger = [...sourceLedger].sort((a, b) => {
+    const deltaA = -BigInt(String(a.pending_delta_minor));
+    const deltaB = -BigInt(String(b.pending_delta_minor));
+    return deltaA === deltaB ? Number(a.id) - Number(b.id) : deltaA > deltaB ? -1 : 1;
+  });
+
+  for (const entry of sortedLedger) {
+    const pendingDelta = -BigInt(String(entry.pending_delta_minor));
+    const settledDelta = -BigInt(String(entry.settled_delta_minor));
+    const amount = BigInt(String(entry.amount_minor));
+    const sellerId = Number(entry.seller_id);
+    const bookId = Number(entry.book_id);
+
+    const bookResult = await tx.execute(sql`
+      SELECT pending_settlement_minor::text AS pending,
+             settled_income_minor::text AS settled
+      FROM seller_financial_books
+      WHERE id = ${bookId} AND seller_id = ${sellerId}
+      FOR UPDATE
+    `);
+    const book = bookResult.rows[0] as Record<string, unknown> | undefined;
+    if (!book) throw new AppError(409, 'SELLER_FINANCIAL_BOOK_MISSING', 'دفتر مالی فروشنده برای سند معکوس یافت نشد.');
+    if (BigInt(String(book.pending)) + pendingDelta < 0n || BigInt(String(book.settled)) + settledDelta < 0n) {
+      throw new AppError(409, 'REVERSAL_EXCEEDS_SELLER_INCOME', 'ابتدا باید تسویه مرتبط معکوس یا مبلغ قابل برگشت از فروشنده وصول شود.');
+    }
+
+    await tx.execute(sql`
+      INSERT INTO seller_financial_ledger_entries
+        (book_id, seller_id, currency_code, journal_id, entry_type, direction,
+         amount_minor, pending_delta_minor, settled_delta_minor, order_id,
+         order_item_id, reversal_of, idempotency_key, description, metadata)
+      VALUES
+        (${bookId}, ${sellerId}, ${String(entry.currency_code)}, ${posted.id}, 'adjustment',
+         ${entry.direction === 'in' ? 'out' : 'in'}, ${amount.toString()}::numeric,
+         ${pendingDelta.toString()}::numeric, ${settledDelta.toString()}::numeric,
+         NULL, NULL, ${Number(entry.id)}, ${input.idempotencyKey + ':reverse:' + entry.id},
+         ${'معکوس حرکت دفترکل سند #' + input.journalId},
+         ${JSON.stringify({ reversesLedgerEntryId: Number(entry.id), reason: input.reason.trim() })}::jsonb)
+    `);
+  }
+
+  return posted.id;
+}
