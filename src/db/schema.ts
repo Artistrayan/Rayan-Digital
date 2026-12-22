@@ -796,6 +796,7 @@ export const accountingJournals = pgTable('accounting_journals', {
   idempotencyKey: text('idempotency_key').notNull().unique(),
   metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
   postedAt: timestamp('posted_at', { withTimezone: true }),
+  postingTxid: bigint('posting_txid', { mode: 'number' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   index('accounting_journals_effective_idx').on(table.effectiveAt, table.id),
@@ -806,6 +807,7 @@ export const accountingJournalLines = pgTable('accounting_journal_lines', {
   id: bigint('id', { mode: 'number' }).primaryKey().generatedByDefaultAsIdentity(),
   journalId: bigint('journal_id', { mode: 'number' }).notNull().references(() => accountingJournals.id, { onDelete: 'restrict' }),
   accountId: bigint('account_id', { mode: 'number' }).notNull().references(() => accountingAccounts.id, { onDelete: 'restrict' }),
+  sellerId: integer('seller_id').references(() => sellers.id, { onDelete: 'restrict' }),
   debitMinor: numeric('debit_minor', { precision: 38, scale: 0 }).notNull().default('0'),
   creditMinor: numeric('credit_minor', { precision: 38, scale: 0 }).notNull().default('0'),
   memo: text('memo'),
@@ -813,6 +815,7 @@ export const accountingJournalLines = pgTable('accounting_journal_lines', {
 }, (table) => [
   index('accounting_journal_lines_journal_idx').on(table.journalId, table.id),
   index('accounting_journal_lines_account_idx').on(table.accountId, table.journalId),
+  index('accounting_journal_lines_seller_idx').on(table.sellerId, table.journalId),
 ]);
 
 export const accountingFxRates = pgTable('accounting_fx_rates', {
