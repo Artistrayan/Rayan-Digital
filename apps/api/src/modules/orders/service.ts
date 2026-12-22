@@ -180,17 +180,6 @@ export async function createOrderFromCart(
       throw new AppError(400, 'ORDER_TOTAL_OUT_OF_RANGE', 'مبلغ کل سفارش از محدوده مجاز خارج است.');
     }
 
-      const commissionBps = row.seller?.commissionBps ?? appConfig.defaultCommissionBps;
-      const calc = calculateOrderItemFinancials({
-        unitPriceIrr: row.product.priceIrr,
-        quantity: row.cartItem.quantity,
-        commissionBps,
-        isPlatformOwned: row.product.isPlatformOwned,
-      });
-      return { row, calc };
-    });
-
-    const subtotalIrr = lineCalculations.reduce((acc, item) => acc + item.calc.lineTotalIrr, 0);
     const orderNumber = `RDM-${Date.now().toString().slice(-8)}-${Math.floor(100 + Math.random() * 900)}`;
 
     const expiresAt = new Date(Date.now() + appConfig.orderExpiryMinutes * 60 * 1000);
