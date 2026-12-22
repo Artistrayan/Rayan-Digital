@@ -156,7 +156,30 @@ export async function createOrderFromCart(
       }
     }
 
+    const currencyCodes = [...new Set(cart.map((row) => row.product.priceCurrencyCode))];
+    if (currencyCodes.length !== 1) {
+      throw new AppError(409, 'MIXED_CURRENCY_CART', 'سبد خرید نمی‌تواند هم‌زمان شامل محصولات ریالی و دلاری باشد. سفارش‌ها را بر اساس ارز جداگانه ثبت کنید.');
+    }
+    const orderCurrencyCode = currencyCodes[0] as 'IRR' | 'USD';
+
     const lineCalculations = cart.map((row) => {
+      const commissionBps = row.seller?.commissionBps ?? appConfig.defaultCommissionBps;
+      const unitPriceMinor = row.product.priceAmountMinor;
+      const lineTotalMinor = unitPriceMinor * row.cartItem.quantity;
+      if (!Number.isSafeInteger(lineTotalMinor) || lineTotalMinor <= 0) {
+        throw new AppError(400, 'PRICE_OUT_OF_RANGE', 'مبلغ سفارش از محدوده مجاز خارج است.');
+      }
+      const bps = row.product.isPlatformOwned ? 0 : Math.max(0, Math.min(10000, commissionBps));
+      const commissionAmountMinor = row.product.isPlatformOwned ? lineTotalMinor : Math.floor((lineTotalMinor * bps) / 10000);
+      const sellerNetAmountMinor = row.product.isPlatformOwned ? 0 : lineTotalMinor - commissionAmountMinor;
+      return { row, calc: { unitPriceMinor, lineTotalMinor, commissionBps: bps, commissionAmountMinor, sellerNetAmountMinor } };
+    });
+
+    const subtotalMinor = lineCalculations.reduce((acc, item) => acc + item.calc.lineTotalMinor, 0);
+    if (!Number.isSafeInteger(subtotalMinor)) {
+      throw new AppError(400, 'ORDER_TOTAL_OUT_OF_RANGE', 'مبلغ کل سفارش از محدوده مجاز خارج است.');
+    }
+
       const commissionBps = row.seller?.commissionBps ?? appConfig.defaultCommissionBps;
       const calc = calculateOrderItemFinancials({
         unitPriceIrr: row.product.priceIrr,
@@ -180,8 +203,11 @@ export async function createOrderFromCart(
         idempotencyKey: input.idempotencyKey,
         status: 'pending_payment',
         paymentStatus: 'unpaid',
-        subtotalIrr,
-        totalIrr: subtotalIrr,
+        subtotalIrr: subtotalMinor,
+        totalIrr: subtotalMinor,
+        currencyCode: orderCurrencyCode,
+        subtotalMinor,
+        totalMinor: subtotalMinor,
         buyerNotes: input.buyerNotes || null,
         expiresAt,
       })
@@ -201,12 +227,17 @@ export async function createOrderFromCart(
           productTypeSnapshot: row.product.productType,
           deliveryTypeSnapshot: row.product.deliveryType,
           attributesSnapshot: row.product.attributes,
-          unitPriceIrr: row.product.priceIrr,
+          unitPriceIrr: calc.unitPriceMinor,
+          currencyCode: orderCurrencyCode,
+          unitPriceMinor: calc.unitPriceMinor,
           quantity: row.cartItem.quantity,
-          lineTotalIrr: calc.lineTotalIrr,
+          lineTotalIrr: calc.lineTotalMinor,
+          lineTotalMinor: calc.lineTotalMinor,
           commissionBpsSnapshot: calc.commissionBps,
-          commissionAmountIrr: calc.commissionAmountIrr,
-          sellerNetAmountIrr: calc.sellerNetAmountIrr,
+          commissionAmountIrr: calc.commissionAmountMinor,
+          commissionAmountMinor: calc.commissionAmountMinor,
+          sellerNetAmountIrr: calc.sellerNetAmountMinor,
+          sellerNetAmountMinor: calc.sellerNetAmountMinor,
           deliveryStatus: 'pending',
         })
         .returning();
