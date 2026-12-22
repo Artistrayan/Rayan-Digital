@@ -61,6 +61,13 @@ function formatFinancialMinor(minor: string, currency: 'USD' | 'USDT'): string {
   return `${whole}.${fraction} ${currency}`;
 }
 
+interface CompanyFinancialSummaryRow {
+  currencyCode: 'USD' | 'USDT';
+  companyRevenueMinor: string;
+  sellerNetPayableMinor: string;
+  customerFundsHeldMinor: string;
+}
+
 interface LedgerReconciliationReport {
   generatedAt: string;
   healthy: boolean;
@@ -92,6 +99,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
   const [refunds, setRefunds] = useState<Array<{ id: number; orderId: number; refundType: string; amountIrr: number; reason: string; status: string }>>([]);
   const [ledgerReport, setLedgerReport] = useState<LedgerReconciliationReport | null>(null);
   const [sellerBooks, setSellerBooks] = useState<SellerBookAdminRow[]>([]);
+  const [companyFinancialSummary, setCompanyFinancialSummary] = useState<CompanyFinancialSummaryRow[]>([]);
   const [assets, setAssets] = useState<Array<{ id: number; productId: number; originalFilename: string; scanStatus: string; scanEngine: string | null; scanSummary: string | null }>>([]);
   const [auditLogs, setAuditLogs] = useState<Array<{ id: number; action: string; targetType: string; targetId: string; createdAt: string }>>([]);
   const [stalePayments, setStalePayments] = useState<ReconciliationTransaction[]>([]);
@@ -141,7 +149,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
       setCategories(cats.categories);
       if (qStat) setQueuesStatus(qStat);
 
-      const [uRes, oRes, dRes, rRes, lRes, aRes, reviewRes, booksRes] = await Promise.all([
+      const [uRes, oRes, dRes, rRes, lRes, aRes, reviewRes, booksRes, companySummaryRes] = await Promise.all([
         apiRequest<{ users: typeof users }>('/admin/users').catch(() => null),
         apiRequest<{ orders: typeof orders }>('/admin/orders').catch(() => null),
         apiRequest<{ disputes: typeof disputes }>('/admin/disputes').catch(() => null),
@@ -150,6 +158,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
         apiRequest<{ assets: typeof assets }>('/admin/assets').catch(() => null),
         canModerateReviews ? apiRequest<{ reviews: typeof reviewQueue }>('/admin/reviews?status=pending').catch(() => null) : Promise.resolve(null),
         session?.permissions.includes('admin:ledger_read') ? apiRequest<{ books: SellerBookAdminRow[] }>('/accounting/seller-books').catch(() => null) : Promise.resolve(null),
+        session?.permissions.includes('admin:ledger_read') ? apiRequest<{ summary: CompanyFinancialSummaryRow[] }>('/accounting/company-summary').catch(() => null) : Promise.resolve(null),
       ]);
       if (uRes) setUsers(uRes.users);
       if (oRes) setOrders(oRes.orders);
@@ -159,6 +168,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
       if (aRes) setAssets(aRes.assets);
       if (reviewRes) setReviewQueue(reviewRes.reviews);
       if (booksRes) setSellerBooks(booksRes.books);
+      if (companySummaryRes) setCompanyFinancialSummary(companySummaryRes.summary);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'خطا در دریافت اطلاعات مدیریت.');
     }
@@ -812,6 +822,34 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
               </div>
             </section>
           )}
+
+          <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+            <h3 className="text-sm font-bold text-slate-900">خلاصه مالی شرکت — به تفکیک ارز</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[700px] text-right text-xs">
+                <thead className="border-b border-slate-200 text-slate-500">
+                  <tr>
+                    <th className="py-2 pl-3">ارز</th>
+                    <th className="py-2 pl-3">درآمد متعلق به شرکت</th>
+                    <th className="py-2 pl-3">مانده پرداختنی فروشندگان</th>
+                    <th className="py-2">وجوه امانی مشتریان</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-mono-num">
+                  {companyFinancialSummary.map((row) => (
+                    <tr key={row.currencyCode}>
+                      <td className="py-2 pl-3 font-semibold">{row.currencyCode}</td>
+                      <td className="py-2 pl-3 font-bold">{formatFinancialMinor(row.companyRevenueMinor, row.currencyCode)}</td>
+                      <td className="py-2 pl-3">{formatFinancialMinor(row.sellerNetPayableMinor, row.currencyCode)}</td>
+                      <td className="py-2">{formatFinancialMinor(row.customerFundsHeldMinor, row.currencyCode)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {companyFinancialSummary.length === 0 && <p className="py-3 text-xs text-slate-500">هنوز سند مالی عملیاتی برای نمایش وجود ندارد.</p>}
+            </div>
+            <p className="text-xs leading-5 text-slate-500">درآمد شرکت فقط از حساب‌های درآمدی شرکت محاسبه می‌شود؛ پرداختنی فروشندگان و وجوه امانی در سرفصل‌های مستقل باقی می‌مانند.</p>
+          </section>
 
           <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
             <div>
