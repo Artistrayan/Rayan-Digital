@@ -29,6 +29,31 @@ accountingRouter.get('/accounts', ...adminRead, async (_req, res, next) => {
   }
 });
 
+accountingRouter.get('/seller-books', ...adminRead, async (req, res, next) => {
+  try {
+    const sellerId = req.query.sellerId ? Number(req.query.sellerId) : null;
+    if (sellerId !== null && (!Number.isInteger(sellerId) || sellerId <= 0)) {
+      throw new AppError(400, 'INVALID_SELLER_ID', 'شناسه فروشنده معتبر نیست.');
+    }
+    const result = await db.execute(sql`
+      SELECT book_id AS "bookId", seller_id AS "sellerId", shop_name AS "shopName",
+             currency_code AS "currencyCode",
+             total_in_minor::text AS "totalInMinor",
+             total_out_minor::text AS "totalOutMinor",
+             book_balance_minor::text AS "bookBalanceMinor",
+             pending_settlement_minor::text AS "pendingSettlementMinor",
+             settled_income_minor::text AS "settledIncomeMinor",
+             updated_at AS "updatedAt"
+      FROM seller_financial_book_report
+      WHERE ${sellerId}::integer IS NULL OR seller_id = ${sellerId}
+      ORDER BY seller_id, currency_code
+    `);
+    sendSuccess(res, { books: result.rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
 accountingRouter.get('/trial-balance', ...adminRead, async (_req, res, next) => {
   try {
     const result = await db.execute(sql`
