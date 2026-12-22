@@ -676,6 +676,7 @@ export const payoutRequests = pgTable(
     index('payout_requests_status_idx').on(table.status),
     index('payout_requests_network_status_idx').on(table.networkCode, table.status, table.createdAt),
     uniqueIndex('payout_requests_transaction_hash_uidx').on(table.transactionHash).where(sql`${table.transactionHash} IS NOT NULL`),
+    check('payout_requests_status_ck', sql`${table.status} IN ('pending','reviewing','approved','processing','paid','settled','rejected','failed','cancelled')`),
   ],
 );
 
