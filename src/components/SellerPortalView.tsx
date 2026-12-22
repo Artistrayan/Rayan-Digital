@@ -122,7 +122,7 @@ export function SellerPortalView({
   const [productDesc, setProductDesc] = useState('');
   const [productType, setProductType] = useState<ProductType>('software');
   const [deliveryType, setDeliveryType] = useState<DeliveryType>('auto_file');
-  const [priceCurrencyCode, setPriceCurrencyCode] = useState<'IRR' | 'USD'>('USD');
+  const priceCurrencyCode: 'USD' = 'USD';
   const [priceInput, setPriceInput] = useState('19.99');
   const [dynAttrs, setDynAttrs] = useState<Record<string, unknown>>({});
 
@@ -241,7 +241,7 @@ export function SellerPortalView({
           productType,
           deliveryType,
           priceCurrencyCode,
-          priceAmountMinor: priceCurrencyCode === 'USD' ? Math.round(Number(priceInput) * 100) : Math.round(Number(priceInput)),
+          priceAmountMinor: Math.round(Number(priceInput) * 100),
           attributes: dynAttrs,
           submitForReview: true,
         }),
@@ -517,7 +517,7 @@ export function SellerPortalView({
                           <option key={k} value={k}>{v}</option>
                         ))}
                       </select>
-                      <select value={priceCurrencyCode} onChange={(e) => setPriceCurrencyCode(e.target.value as 'IRR' | 'USD')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="IRR">قیمت‌گذاری به ریال (IRR)</option><option value="USD">قیمت‌گذاری به دلار (USD)</option></select>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700">واحد قیمت‌گذاری: USD</div>
                       <input type="number" required min={priceCurrencyCode === 'USD' ? 0.01 : 1} step={priceCurrencyCode === 'USD' ? 0.01 : 1} value={priceInput} onChange={(e) => setPriceInput(e.target.value)} placeholder={priceCurrencyCode === 'USD' ? 'Price in USD' : 'قیمت به ریال'} dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
