@@ -426,8 +426,8 @@ export async function recordVerifiedSellerRefund(
   const commissionRemainingResult = await tx.execute(sql`
     SELECT COALESCE(SUM(
       CASE
-        WHEN entry_type = 'commission' THEN amount_minor
-        WHEN entry_type = 'refund_commission_reversal' THEN -COALESCE((metadata->>'commissionRefundMinor')::numeric, 0)
+        WHEN entry_type = 'commission' THEN CASE WHEN direction = 'out' THEN amount_minor ELSE -amount_minor END
+        WHEN entry_type = 'refund_commission_reversal' THEN CASE WHEN direction = 'in' THEN -amount_minor ELSE amount_minor END
         ELSE 0
       END
     ), 0)::text AS remaining
@@ -597,8 +597,8 @@ export async function reverseAccountingJournal(
   }
 
   const sourceLedgerResult = await tx.execute(sql`
-    SELECT e.id, e.book_id, e.seller_id, e.currency_code, e.direction,
-           e.amount_minor::text AS amount_minor,
+    SELECT e.id, e.book_id, e.seller_id, e.currency_code, e.entry_type, e.direction,
+           e.order_id, e.order_item_id, e.amount_minor::text AS amount_minor,
            e.pending_delta_minor::text AS pending_delta_minor,
            e.settled_delta_minor::text AS settled_delta_minor,
            e.idempotency_key
@@ -704,10 +704,10 @@ export async function reverseAccountingJournal(
          amount_minor, pending_delta_minor, settled_delta_minor, order_id,
          order_item_id, reversal_of, idempotency_key, description, metadata)
       VALUES
-        (${bookId}, ${sellerId}, ${String(entry.currency_code)}, ${posted.id}, 'adjustment',
+        (${bookId}, ${sellerId}, ${String(entry.currency_code)}, ${posted.id}, ${String(entry.entry_type)},
          ${entry.direction === 'in' ? 'out' : 'in'}, ${amount.toString()}::numeric,
          ${pendingDelta.toString()}::numeric, ${settledDelta.toString()}::numeric,
-         NULL, NULL, ${Number(entry.id)}, ${input.idempotencyKey + ':reverse:' + entry.id},
+         ${entry.order_id == null ? null : Number(entry.order_id)}, ${entry.order_item_id == null ? null : Number(entry.order_item_id)}, ${Number(entry.id)}, ${input.idempotencyKey + ':reverse:' + entry.id},
          ${'معکوس حرکت دفترکل سند #' + input.journalId},
          ${JSON.stringify({ reversesLedgerEntryId: Number(entry.id), reason: input.reason.trim() })}::jsonb)
     `);
