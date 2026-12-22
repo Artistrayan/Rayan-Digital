@@ -27,6 +27,9 @@ interface SellerOrderItemRow {
     quantity: number;
     lineTotalIrr: number;
     sellerNetAmountIrr: number;
+    currencyCode: 'IRR' | 'USD';
+    lineTotalMinor: number;
+    sellerNetAmountMinor: number;
     deliveryTypeSnapshot: string;
     deliveryStatus: string;
   };
@@ -60,6 +63,15 @@ interface SellerReportDto {
     journalId: number;
     createdAt: string;
   }>;
+}
+
+function formatOrderAmount(minor: number, currency: 'IRR' | 'USD'): string {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency,
+    maximumFractionDigits: currency === 'USD' ? 2 : 0,
+    minimumFractionDigits: currency === 'USD' ? 2 : 0,
+  }).format(minor / (currency === 'USD' ? 100 : 1));
 }
 
 function formatBookAmount(minor: string, currency: 'USD' | 'USDT'): string {
@@ -613,7 +625,7 @@ export function SellerPortalView({
                             {row.orderItem.productTitleSnapshot} · <span className="font-mono-num">{row.orderNumber}</span>
                           </p>
                           <p className="text-slate-500">
-                            پرداخت: {row.paymentStatus} · تحویل: {row.orderItem.deliveryStatus} · سهم خالص: {formatUSD(row.orderItem.sellerNetAmountIrr)}
+                            پرداخت: {row.paymentStatus} · تحویل: {row.orderItem.deliveryStatus} · سهم خالص: {formatOrderAmount(row.orderItem.sellerNetAmountMinor, row.orderItem.currencyCode)}
                           </p>
                         </div>
                         {row.paymentStatus === 'verified' && row.orderItem.deliveryStatus === 'awaiting_seller' && (
