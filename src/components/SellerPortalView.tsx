@@ -97,7 +97,6 @@ export function SellerPortalView({
   const [seller, setSeller] = useState<SellerDto | null>(null);
   const [report, setReport] = useState<SellerReportDto | null>(null);
   const [orders, setOrders] = useState<SellerOrderItemRow[]>([]);
-  const [payouts, setPayouts] = useState<PayoutRow[]>([]);
   const [myProducts, setMyProducts] = useState<
     Array<{ id: number; title: string; slug: string; priceIrr: number; priceCurrencyCode: 'IRR' | 'USD'; priceAmountMinor: number; status: string; deliveryType?: string }>
   >([]);
@@ -136,9 +135,6 @@ export function SellerPortalView({
   const [fulfillItemId, setFulfillItemId] = useState<number | null>(null);
   const [fulfillMessage, setFulfillMessage] = useState('');
   const [fulfillPayload, setFulfillPayload] = useState('');
-
-  // Payout form
-  const [payoutAmount, setPayoutAmount] = useState('10.00');
 
   const loadData = async () => {
     if (!session) return;
@@ -345,24 +341,7 @@ export function SellerPortalView({
     }
   };
 
-  const handleRequestPayout = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setNotice(null);
-    try {
-      await apiRequest('/ledger/payouts', {
-        method: 'POST',
-        body: JSON.stringify({
-          amountIrr: Math.round(Number(payoutAmount) * 100),
-          idempotencyKey: `payout_${Date.now()}`,
-        }),
-      });
-      setNotice('درخواست تسویه ثبت و مبلغ در دفتر کل مسدود شد.');
-      await loadData();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'خطا در ثبت درخواست تسویه.');
-    }
-  };
+
 
   return (
     <div className="space-y-8">
@@ -518,7 +497,7 @@ export function SellerPortalView({
                         ))}
                       </select>
                       <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700">واحد قیمت‌گذاری: USD</div>
-                      <input type="number" required min={priceCurrencyCode === 'USD' ? 0.01 : 1} step={priceCurrencyCode === 'USD' ? 0.01 : 1} value={priceInput} onChange={(e) => setPriceInput(e.target.value)} placeholder={priceCurrencyCode === 'USD' ? 'Price in USD' : 'قیمت به ریال'} dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                      <input type="number" required min={0.01} step={0.01} value={priceInput} onChange={(e) => setPriceInput(e.target.value)} placeholder="Price in USD" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <input type="text" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="عنوان محصول" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
