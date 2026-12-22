@@ -550,8 +550,8 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
   const [orders, setOrders] = useState<Array<{ id: number; orderNumber: string; status: string; paymentStatus: string; totalIrr: number; createdAt: string }>>([]);
   const [disputes, setDisputes] = useState<Array<{ id: number; orderId: number; orderItemId: number; reason: string; status: string; resolution: string | null }>>([]);
   const [refunds, setRefunds] = useState<Array<{ id: number; orderId: number; refundType: string; amountIrr: number; reason: string; status: string }>>([]);
-  const [payouts, setPayouts] = useState<Array<{ id: number; sellerId: number; amountIrr: number; shebaSnapshot: string; status: string; bankReference: string | null }>>([]);
-  const [ledgerReport, setLedgerReport] = useState<LedgerReconciliationReport | null>(null);\n  const [sellerBooks, setSellerBooks] = useState<SellerBookAdminRow[]>([]);
+  const [ledgerReport, setLedgerReport] = useState<LedgerReconciliationReport | null>(null);
+  const [sellerBooks, setSellerBooks] = useState<SellerBookAdminRow[]>([]);
   const [assets, setAssets] = useState<Array<{ id: number; productId: number; originalFilename: string; scanStatus: string; scanEngine: string | null; scanSummary: string | null }>>([]);
   const [auditLogs, setAuditLogs] = useState<Array<{ id: number; action: string; targetType: string; targetId: string; createdAt: string }>>([]);
   const [stalePayments, setStalePayments] = useState<ReconciliationTransaction[]>([]);
@@ -575,7 +575,6 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
   const [attrType, setAttrType] = useState<'text' | 'number' | 'boolean' | 'select' | 'url'>('text');
   const [attrRequired, setAttrRequired] = useState(false);
   const [attrFilterable, setAttrFilterable] = useState(false);
-  const [payoutRefMap, setPayoutRefMap] = useState<Record<number, string>>({});
   const [bootstrapStatus, setBootstrapStatus] = useState<{ claimed: boolean; configured: boolean } | null>(null);
   const [bootstrapPasscode, setBootstrapPasscode] = useState('');
   const [bootstrapBusy, setBootstrapBusy] = useState(false);
@@ -607,19 +606,19 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
         apiRequest<{ orders: typeof orders }>('/admin/orders').catch(() => null),
         apiRequest<{ disputes: typeof disputes }>('/admin/disputes').catch(() => null),
         apiRequest<{ refunds: typeof refunds }>('/admin/refunds').catch(() => null),
-        apiRequest<{ payouts: typeof payouts }>('/ledger/payouts/admin').catch(() => null),
         apiRequest<LedgerReconciliationReport>('/ledger/reconciliation').catch(() => null),
         apiRequest<{ assets: typeof assets }>('/admin/assets').catch(() => null),
-        canModerateReviews ? apiRequest<{ reviews: typeof reviewQueue }>('/admin/reviews?status=pending').catch(() => null) : Promise.resolve(null),\n        session?.permissions.includes('admin:ledger_read') ? apiRequest<{ books: SellerBookAdminRow[] }>('/accounting/seller-books').catch(() => null) : Promise.resolve(null),
+        canModerateReviews ? apiRequest<{ reviews: typeof reviewQueue }>('/admin/reviews?status=pending').catch(() => null) : Promise.resolve(null),
+        session?.permissions.includes('admin:ledger_read') ? apiRequest<{ books: SellerBookAdminRow[] }>('/accounting/seller-books').catch(() => null) : Promise.resolve(null),
       ]);
       if (uRes) setUsers(uRes.users);
       if (oRes) setOrders(oRes.orders);
       if (dRes) setDisputes(dRes.disputes);
       if (rRes) setRefunds(rRes.refunds);
-      if (pRes) setPayouts(pRes.payouts);
       if (lRes) setLedgerReport(lRes);
       if (aRes) setAssets(aRes.assets);
-      if (reviewRes) setReviewQueue(reviewRes.reviews);\n      if (booksRes) setSellerBooks(booksRes.books);
+      if (reviewRes) setReviewQueue(reviewRes.reviews);
+      if (booksRes) setSellerBooks(booksRes.books);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'خطا در دریافت اطلاعات مدیریت.');
     }
