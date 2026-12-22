@@ -234,6 +234,11 @@ async function seedDatabase() {
           deliveryType: p.deliveryType,
           priceIrr: p.priceIrr,
           compareAtPriceIrr: p.compareAtPriceIrr,
+          // Legacy IRR seed fixtures must explicitly populate the versioned
+          // minor-unit column introduced by the currency migration.
+          priceCurrencyCode: 'IRR',
+          priceAmountMinor: p.priceIrr,
+          compareAtPriceAmountMinor: p.compareAtPriceIrr,
           status: p.status,
           attributes: p.attributes,
           autoPayloadTemplate: p.autoPayloadTemplate ?? null,
