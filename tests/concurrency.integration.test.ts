@@ -12,7 +12,6 @@ import {
 } from '../apps/api/src/modules/ledger/service.ts';
 import {
   adminApproveRefund,
-  expireStaleUnpaidOrders,
 } from '../apps/api/src/modules/orders/service.ts';
 import {
   categories,
