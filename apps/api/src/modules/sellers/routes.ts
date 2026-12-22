@@ -7,6 +7,8 @@ import {
   orders,
   payoutRequests,
   sellerRestrictions,
+  sellerFinancialBooks,
+  sellerFinancialLedgerEntries,
   sellers,
 } from '../../../../../packages/database/index.ts';
 import {
@@ -70,6 +72,37 @@ sellersRouter.get('/me/report', requireAuth, async (req: ApiRequest, res, next) 
       throw new AppError(404, 'SELLER_NOT_FOUND', 'پروفایل فروشنده یافت نشد.');
     }
 
+    const [financialBooks, recentFinancialEntries] = await Promise.all([
+      db
+        .select({
+          id: sellerFinancialBooks.id,
+          currencyCode: sellerFinancialBooks.currencyCode,
+          totalInMinor: sellerFinancialBooks.totalInMinor,
+          totalOutMinor: sellerFinancialBooks.totalOutMinor,
+          bookBalanceMinor: sellerFinancialBooks.bookBalanceMinor,
+          pendingSettlementMinor: sellerFinancialBooks.pendingSettlementMinor,
+          settledIncomeMinor: sellerFinancialBooks.settledIncomeMinor,
+          updatedAt: sellerFinancialBooks.updatedAt,
+        })
+        .from(sellerFinancialBooks)
+        .where(eq(sellerFinancialBooks.sellerId, seller.id)),
+      db
+        .select({
+          id: sellerFinancialLedgerEntries.id,
+          currencyCode: sellerFinancialLedgerEntries.currencyCode,
+          entryType: sellerFinancialLedgerEntries.entryType,
+          direction: sellerFinancialLedgerEntries.direction,
+          amountMinor: sellerFinancialLedgerEntries.amountMinor,
+          description: sellerFinancialLedgerEntries.description,
+          journalId: sellerFinancialLedgerEntries.journalId,
+          createdAt: sellerFinancialLedgerEntries.createdAt,
+        })
+        .from(sellerFinancialLedgerEntries)
+        .where(eq(sellerFinancialLedgerEntries.sellerId, seller.id))
+        .orderBy(desc(sellerFinancialLedgerEntries.createdAt))
+        .limit(50),
+    ]);
+
     const [salesAgg, ledgerAgg, payoutAgg] = await Promise.all([
       db
         .select({
@@ -115,6 +148,20 @@ sellersRouter.get('/me/report', requireAuth, async (req: ApiRequest, res, next) 
         availableBalanceIrr,
         pendingPayoutsIrr,
         settledPayoutsIrr,
+        // USD and USDT are reported as separate books. Only amounts actually
+        // paid and journal-linked are included in settledIncomeMinor.
+        financialBooks: financialBooks.map((book) => ({
+          ...book,
+          totalInMinor: String(book.totalInMinor),
+          totalOutMinor: String(book.totalOutMinor),
+          bookBalanceMinor: String(book.bookBalanceMinor),
+          pendingSettlementMinor: String(book.pendingSettlementMinor),
+          settledIncomeMinor: String(book.settledIncomeMinor),
+        })),
+        recentFinancialEntries: recentFinancialEntries.map((entry) => ({
+          ...entry,
+          amountMinor: String(entry.amountMinor),
+        })),
       },
     });
   } catch (err) {
