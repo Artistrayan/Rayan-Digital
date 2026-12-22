@@ -724,6 +724,8 @@ export const sellerFinancialBooks = pgTable('seller_financial_books', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   uniqueIndex('seller_financial_books_seller_currency_uidx').on(table.sellerId, table.currencyCode),
+  check('seller_financial_books_currency_ck', sql`${table.currencyCode} IN ('USD', 'USDT')`),
+  check('seller_financial_books_totals_nonnegative_ck', sql`${table.totalInMinor} >= 0 AND ${table.totalOutMinor} >= 0 AND ${table.pendingSettlementMinor} >= 0 AND ${table.settledIncomeMinor} >= 0`),
 ]);
 
 export const sellerFinancialLedgerEntries = pgTable('seller_financial_ledger_entries', {
@@ -749,6 +751,12 @@ export const sellerFinancialLedgerEntries = pgTable('seller_financial_ledger_ent
   index('seller_financial_ledger_book_idx').on(table.bookId, table.createdAt, table.id),
   index('seller_financial_ledger_seller_currency_idx').on(table.sellerId, table.currencyCode, table.createdAt),
   index('seller_financial_ledger_journal_idx').on(table.journalId),
+  check('seller_financial_ledger_currency_ck', sql`${table.currencyCode} IN ('USD', 'USDT')`),
+  check('seller_financial_ledger_direction_ck', sql`${table.direction} IN ('in', 'out')`),
+  check('seller_financial_ledger_amount_ck', sql`${table.amountMinor} > 0`),
+  check('seller_financial_ledger_pending_delta_ck', sql`${table.pendingDeltaMinor} BETWEEN -${table.amountMinor} AND ${table.amountMinor}`),
+  check('seller_financial_ledger_settled_delta_ck', sql`${table.settledDeltaMinor} BETWEEN -${table.amountMinor} AND ${table.amountMinor}`),
+  check('seller_financial_ledger_entry_type_ck', sql`${table.entryType} IN ('gross_sale', 'commission', 'settlement', 'refund', 'refund_commission_reversal', 'adjustment', 'security_hold', 'security_release')`),
 ]);
 
 export const accountingCurrencies = pgTable('accounting_currencies', {
