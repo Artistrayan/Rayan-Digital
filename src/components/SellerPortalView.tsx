@@ -85,7 +85,7 @@ export function SellerPortalView({
   const [orders, setOrders] = useState<SellerOrderItemRow[]>([]);
   const [payouts, setPayouts] = useState<PayoutRow[]>([]);
   const [myProducts, setMyProducts] = useState<
-    Array<{ id: number; title: string; slug: string; priceIrr: number; status: string; deliveryType?: string }>
+    Array<{ id: number; title: string; slug: string; priceIrr: number; priceCurrencyCode: 'IRR' | 'USD'; priceAmountMinor: number; status: string; deliveryType?: string }>
   >([]);
   const [categories, setCategories] = useState<CategoryDto[]>([]);
   const [loading, setLoading] = useState(false);
@@ -108,7 +108,8 @@ export function SellerPortalView({
   const [productDesc, setProductDesc] = useState('');
   const [productType, setProductType] = useState<ProductType>('software');
   const [deliveryType, setDeliveryType] = useState<DeliveryType>('auto_file');
-  const [priceIrr, setPriceIrr] = useState('19.99');
+  const [priceCurrencyCode, setPriceCurrencyCode] = useState<'IRR' | 'USD'>('USD');
+  const [priceInput, setPriceInput] = useState('19.99');
   const [dynAttrs, setDynAttrs] = useState<Record<string, unknown>>({});
 
   // Product Inventory (License Keys + Private File Upload)
@@ -133,7 +134,7 @@ export function SellerPortalView({
         apiRequest<{ seller: SellerDto | null; orders?: SellerOrderItemRow[] }>('/sellers/me/shop'),
         apiRequest<{ categories: CategoryDto[] }>('/categories'),
         apiRequest<{
-          products: Array<{ id: number; title: string; slug: string; priceIrr: number; status: string; deliveryType?: string }>;
+          products: Array<{ id: number; title: string; slug: string; priceIrr: number; priceCurrencyCode: 'IRR' | 'USD'; priceAmountMinor: number; status: string; deliveryType?: string }>;
         }>('/products/mine'),
       ]);
       setSeller(shopRes.seller);
@@ -229,7 +230,8 @@ export function SellerPortalView({
           description: productDesc,
           productType,
           deliveryType,
-          priceIrr: Math.round(Number(priceIrr) * 100),
+          priceCurrencyCode,
+          priceAmountMinor: priceCurrencyCode === 'USD' ? Math.round(Number(priceInput) * 100) : Math.round(Number(priceInput)),
           attributes: dynAttrs,
           submitForReview: true,
         }),
@@ -512,7 +514,8 @@ export function SellerPortalView({
                           <option key={k} value={k}>{v}</option>
                         ))}
                       </select>
-                      <input type="number" required min={0.01} step="0.01" value={priceIrr} onChange={(e) => setPriceIrr(e.target.value)} placeholder="Price in USD" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                      <select value={priceCurrencyCode} onChange={(e) => setPriceCurrencyCode(e.target.value as 'IRR' | 'USD')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="IRR">قیمت‌گذاری به ریال (IRR)</option><option value="USD">قیمت‌گذاری به دلار (USD)</option></select>
+                      <input type="number" required min={priceCurrencyCode === 'USD' ? 0.01 : 1} step={priceCurrencyCode === 'USD' ? 0.01 : 1} value={priceInput} onChange={(e) => setPriceInput(e.target.value)} placeholder={priceCurrencyCode === 'USD' ? 'Price in USD' : 'قیمت به ریال'} dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <input type="text" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="عنوان محصول" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
@@ -566,7 +569,7 @@ export function SellerPortalView({
                         <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
                           <div>
                             <p className="font-semibold text-slate-900">{p.title}</p>
-                            <p className="font-mono-num text-slate-500">{formatUSD(p.priceIrr)} · {p.status}</p>
+                            <p className="font-mono-num text-slate-500">{new Intl.NumberFormat('en-US', { style: 'currency', currency: p.priceCurrencyCode, maximumFractionDigits: p.priceCurrencyCode === 'USD' ? 2 : 0 }).format(p.priceAmountMinor / (p.priceCurrencyCode === 'USD' ? 100 : 1))} · {p.status}</p>
                           </div>
                           <button type="button" onClick={() => loadInventory(p.id)} className="rounded-lg border border-slate-300 px-3 py-1 font-medium text-slate-800 hover:bg-slate-50">
                             مدیریت موجودی
