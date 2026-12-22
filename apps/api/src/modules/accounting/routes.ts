@@ -240,7 +240,9 @@ accountingRouter.post('/fx-rates', requireAuth, requirePermission('admin:fx_rate
     const rate = typeof req.body?.rate === 'string' ? req.body.rate.trim() : '';
     const source = typeof req.body?.source === 'string' ? req.body.source.trim() : '';
     const observedAtRaw = typeof req.body?.observedAt === 'string' ? req.body.observedAt.trim() : '';
-    // Rate convention: 1 USD = rate IRR. Keep decimal input as text; never parse through JS floating point.
+    const validUntilRaw = typeof req.body?.validUntil === 'string' ? req.body.validUntil.trim() : '';
+    // Rate convention: 1 USD = rate USDT. Keep decimal input as text; never
+    // parse through JS floating point or accept an already-expired quote.
     if (!/^(?:0|[1-9][0-9]{0,19})(?:\.[0-9]{1,18})?$/.test(rate) || /^0(?:\.0+)?$/.test(rate)) {
       throw new AppError(400, 'INVALID_FX_RATE', 'نرخ باید یک عدد اعشاری مثبت و معتبر باشد.');
     }
@@ -248,18 +250,31 @@ accountingRouter.post('/fx-rates', requireAuth, requirePermission('admin:fx_rate
       throw new AppError(400, 'INVALID_FX_SOURCE', 'منبع نرخ باید بین ۳ تا ۱۶۰ نویسه باشد.');
     }
     const observedAt = new Date(observedAtRaw);
-    if (!observedAtRaw || Number.isNaN(observedAt.getTime()) || observedAt.getTime() > Date.now() + 5 * 60_000) {
-      throw new AppError(400, 'INVALID_FX_TIMESTAMP', 'زمان مشاهده نرخ معتبر نیست یا در آینده قرار دارد.');
+    const validUntil = new Date(validUntilRaw);
+    const now = Date.now();
+    if (
+      !observedAtRaw ||
+      !validUntilRaw ||
+      Number.isNaN(observedAt.getTime()) ||
+      Number.isNaN(validUntil.getTime()) ||
+      observedAt.getTime() > now + 5 * 60_000 ||
+      observedAt.getTime() < now - 10 * 60_000 ||
+      validUntil.getTime() <= now ||
+      validUntil.getTime() <= observedAt.getTime() ||
+      validUntil.getTime() > observedAt.getTime() + 60 * 60_000
+    ) {
+      throw new AppError(400, 'INVALID_FX_VALIDITY', 'زمان نرخ باید تازه باشد و اعتبار آن بین زمان مشاهده تا حداکثر یک ساعت آینده قرار گیرد.');
     }
 
     const created = await db.transaction(async (tx) => {
       const result = await tx.execute(sql`
         INSERT INTO accounting_fx_rates
-          (base_currency_code, quote_currency_code, rate, source, observed_at)
-        VALUES ('USD', 'IRR', ${rate}::numeric, ${source}, ${observedAt.toISOString()}::timestamptz)
+          (base_currency_code, quote_currency_code, rate, source, observed_at, valid_until)
+        VALUES ('USD', 'USDT', ${rate}::numeric, ${source}, ${observedAt.toISOString()}::timestamptz, ${validUntil.toISOString()}::timestamptz)
         RETURNING id, base_currency_code AS "baseCurrencyCode",
                   quote_currency_code AS "quoteCurrencyCode", rate::text,
-                  source, observed_at AS "observedAt", created_at AS "createdAt"
+                  source, observed_at AS "observedAt", valid_until AS "validUntil",
+                  created_at AS "createdAt"
       `);
       const row = result.rows[0] as Record<string, unknown> | undefined;
       if (!row) throw new AppError(500, 'FX_RATE_CREATE_FAILED', 'ثبت نرخ تبدیل انجام نشد.');
@@ -267,9 +282,9 @@ accountingRouter.post('/fx-rates', requireAuth, requirePermission('admin:fx_rate
         INSERT INTO audit_logs
           (actor_user_id, action, target_type, target_id, metadata, ip_address, user_agent)
         VALUES (
-          ${req.auth!.user.id}, 'accounting.fx_rate_created', 'fx_rate',
+          ${req.auth!.user.id}, 'accounting.usd_usdt_fx_quote_created', 'fx_rate',
           ${String(row['id'])},
-          ${JSON.stringify({ baseCurrencyCode: 'USD', quoteCurrencyCode: 'IRR', rate, source, observedAt: observedAt.toISOString() })}::jsonb,
+          ${JSON.stringify({ baseCurrencyCode: 'USD', quoteCurrencyCode: 'USDT', rate, source, observedAt: observedAt.toISOString(), validUntil: validUntil.toISOString() })}::jsonb,
           ${req.ip || req.socket.remoteAddress || null},
           ${req.headers['user-agent'] || null}
         )
@@ -287,7 +302,7 @@ accountingRouter.get('/fx-rates', ...adminRead, async (_req, res, next) => {
     const result = await db.execute(sql`
       SELECT id, base_currency_code AS "baseCurrencyCode",
              quote_currency_code AS "quoteCurrencyCode",
-             rate::text, source, observed_at AS "observedAt", created_at AS "createdAt"
+             rate::text, source, observed_at AS "observedAt", valid_until AS "validUntil", created_at AS "createdAt"
       FROM accounting_fx_rates
       ORDER BY observed_at DESC, id DESC
       LIMIT 250
