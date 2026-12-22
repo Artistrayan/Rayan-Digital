@@ -269,6 +269,7 @@ export async function recordVerifiedSellerPayout(
   tx: LedgerTx,
   input: {
     sellerId: number;
+    orderId: number;
     currencyCode: FinancialCurrency;
     amountMinor: string;
     payoutEvidenceRef: string;
@@ -281,7 +282,7 @@ export async function recordVerifiedSellerPayout(
     throw new AppError(400, 'PAYOUT_EVIDENCE_REQUIRED', 'تسویه به مرجع پرداخت تأییدشده نیاز دارد.');
   }
   const book = await tx.execute(sql`
-    SELECT id, pending_settlement_minor::text AS pending
+    SELECT id
     FROM seller_financial_books
     WHERE seller_id = ${input.sellerId} AND currency_code = ${input.currencyCode}
     FOR UPDATE
@@ -292,10 +293,10 @@ export async function recordVerifiedSellerPayout(
   const journalInput = {
     currencyCode: input.currencyCode,
     referenceType: 'verified_seller_payout',
-    referenceId: input.idempotencyKey,
+    referenceId: `${input.sellerId}:${input.orderId}`,
     description: input.description,
     idempotencyKey: input.idempotencyKey,
-    metadata: { sellerId: input.sellerId, payoutEvidenceRef: input.payoutEvidenceRef },
+    metadata: { sellerId: input.sellerId, orderId: input.orderId, payoutEvidenceRef: input.payoutEvidenceRef },
     lines: [
       { accountCode: '2000', sellerId: input.sellerId, debitMinor: amount.toString(), creditMinor: '0', memo: input.description },
       { accountCode: '1010', debitMinor: '0', creditMinor: amount.toString(), memo: 'خروج وجه تسویه‌شده از حساب واسط' },
@@ -310,8 +311,16 @@ export async function recordVerifiedSellerPayout(
     return prior.id;
   }
 
-  if (amount > BigInt(String(row.pending))) {
-    throw new AppError(409, 'PAYOUT_EXCEEDS_PENDING', 'مبلغ تسویه از درآمد در انتظار تسویه بیشتر است.');
+  const orderPendingResult = await tx.execute(sql`
+    SELECT COALESCE(SUM(pending_delta_minor), 0)::text AS pending
+    FROM seller_financial_ledger_entries
+    WHERE seller_id = ${input.sellerId}
+      AND currency_code = ${input.currencyCode}
+      AND order_id = ${input.orderId}
+  `);
+  const orderPending = BigInt(String((orderPendingResult.rows[0] as Record<string, unknown> | undefined)?.pending ?? '0'));
+  if (amount > orderPending) {
+    throw new AppError(409, 'PAYOUT_EXCEEDS_ORDER_PENDING', 'مبلغ تسویه از درآمد در انتظار همین سفارش بیشتر است.');
   }
 
   const posted = await postJournal(tx, journalInput);
@@ -321,12 +330,12 @@ export async function recordVerifiedSellerPayout(
   await tx.execute(sql`
     INSERT INTO seller_financial_ledger_entries
       (book_id, seller_id, currency_code, journal_id, entry_type, direction,
-       amount_minor, pending_delta_minor, settled_delta_minor, idempotency_key,
+       amount_minor, pending_delta_minor, settled_delta_minor, order_id, idempotency_key,
        description, metadata)
     VALUES
       (${Number(row.id)}, ${input.sellerId}, ${input.currencyCode}, ${journalId}, 'settlement', 'out',
        ${amount.toString()}::numeric, -${amount.toString()}::numeric, ${amount.toString()}::numeric,
-       ${input.idempotencyKey + ':seller-ledger'}, ${input.description},
+       ${input.orderId}, ${input.idempotencyKey + ':seller-ledger'}, ${input.description},
        ${JSON.stringify({ payoutEvidenceRef: input.payoutEvidenceRef })}::jsonb)
   `);
   return journalId;
