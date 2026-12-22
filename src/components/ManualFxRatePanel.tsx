@@ -66,7 +66,7 @@ export function ManualFxRatePanel({ canManage }: { canManage: boolean }) {
     <section className='space-y-4 rounded-xl border border-slate-200 bg-white p-5'>
       <div>
         <h3 className='text-base font-bold text-slate-900'>نرخ تبدیل USD به USDT</h3>
-        <p className='mt-1 text-xs leading-6 text-slate-500'>نرخ به‌صورت «۱ USD = چند USDT» ثبت می‌شود. منبع، زمان مشاهده و مهلت اعتبار الزامی‌اند. نرخ منقضی یا قدیمی پذیرفته نمی‌شود و هیچ نرخ جدیدی اسناد قبلی را تغییر نمی‌دهد.</p>
+        <p className='mt-1 text-xs leading-6 text-slate-500'>نرخ به‌صورت دستی توسط مدیر مالی و با قالب «۱ USD = چند USDT» ثبت می‌شود. منبع، زمان مشاهده و مهلت اعتبار الزامی‌اند. سامانه هنوز منبع بیرونی را خودکار استعلام یا صحت‌سنجی نمی‌کند؛ ثبت quote به‌تنهایی مجوز پرداخت یا تسویه نیست.</p>
       </div>
       {error && <p className='rounded-lg bg-red-50 p-3 text-xs text-red-700'>{error}</p>}
       {notice && <p className='rounded-lg bg-emerald-50 p-3 text-xs text-emerald-800'>{notice}</p>}
