@@ -789,7 +789,7 @@ export const accountingJournals = pgTable('accounting_journals', {
   referenceType: text('reference_type'),
   referenceId: text('reference_id'),
   description: text('description').notNull(),
-  status: text('status').notNull().default('draft'),
+  status: text('status').notNull().default('posted'),
   effectiveAt: timestamp('effective_at', { withTimezone: true }).notNull().defaultNow(),
   createdBy: integer('created_by').references(() => users.id, { onDelete: 'set null' }),
   reversalOf: bigint('reversal_of', { mode: 'number' }).references((): AnyPgColumn => accountingJournals.id, { onDelete: 'restrict' }),
