@@ -8,6 +8,8 @@ interface CartItemDto {
   quantity: number;
   title: string;
   priceIrr: number;
+  priceCurrencyCode: 'IRR' | 'USD';
+  priceAmountMinor: number;
   deliveryType: string;
 }
 
@@ -17,6 +19,8 @@ interface OrderDto {
   status: string;
   paymentStatus: string;
   totalIrr: number;
+  currencyCode: 'IRR' | 'USD';
+  totalMinor: number;
   createdAt: string;
   expiresAt?: string | null;
 }
@@ -84,7 +88,8 @@ export function CartDrawer({
   onRequireAuth,
 }: OrdersCartProps) {
   const [items, setItems] = useState<CartItemDto[]>([]);
-  const [totalIrr, setTotalIrr] = useState(0);
+  const [totalByCurrency, setTotalByCurrency] = useState<Partial<Record<'IRR' | 'USD', number>>>({});
+  const [hasMixedCurrency, setHasMixedCurrency] = useState(false);
   const [buyerNotes, setBuyerNotes] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -93,9 +98,10 @@ export function CartDrawer({
   const loadCart = async () => {
     if (!session) return;
     try {
-      const res = await apiRequest<{ items: CartItemDto[]; totalIrr: number }>('/cart');
+      const res = await apiRequest<{ items: CartItemDto[]; totalByCurrency: Partial<Record<'IRR' | 'USD', number>>; hasMixedCurrency: boolean }>('/cart');
       setItems(res.items);
-      setTotalIrr(res.totalIrr);
+      setTotalByCurrency(res.totalByCurrency);
+      setHasMixedCurrency(res.hasMixedCurrency);
     } catch {
       // handled cleanly
     }
@@ -185,7 +191,7 @@ export function CartDrawer({
                   <div className="space-y-1">
                     <p className="text-sm font-medium text-slate-900">{item.title}</p>
                     <p className="font-mono-num text-xs text-slate-600">
-                      {item.quantity} × {formatUSD(item.priceIrr)}
+                      {item.quantity} × {new Intl.NumberFormat('en-US', { style: 'currency', currency: item.priceCurrencyCode, maximumFractionDigits: item.priceCurrencyCode === 'USD' ? 2 : 0 }).format(item.priceAmountMinor / (item.priceCurrencyCode === 'USD' ? 100 : 1))}
                     </p>
                   </div>
                   <button
@@ -214,15 +220,17 @@ export function CartDrawer({
           <div className="border-t border-slate-100 pt-4 space-y-3">
             <div className="flex items-center justify-between text-sm font-bold text-slate-900">
               <span>مبلغ قابل پرداخت</span>
-              <span className="font-mono-num">{formatUSD(totalIrr)}</span>
+              <span className="font-mono-num text-right">{Object.entries(totalByCurrency).map(([code, amount]) => <span key={code} className="block">{new Intl.NumberFormat('en-US', { style: 'currency', currency: code, maximumFractionDigits: code === 'USD' ? 2 : 0 }).format((amount || 0) / (code === 'USD' ? 100 : 1))}</span>)}</span>
             </div>
+            {hasMixedCurrency && <p className="text-xs text-amber-700">برای ثبت سفارش، محصولات ریالی و دلاری را در سبدهای جداگانه ثبت کنید.</p>}
+            {items.some((item) => item.priceCurrencyCode === 'USD') && <p className="text-xs text-amber-700">درگاه پرداخت فعلی فقط ریالی است؛ پرداخت سفارش دلاری تا اتصال درگاه ارزی غیرفعال است.</p>}
             <button
               type="button"
-              disabled={loading}
+              disabled={loading || hasMixedCurrency || items.some((item) => item.priceCurrencyCode === 'USD')}
               onClick={handleCheckout}
               className="w-full rounded-lg bg-slate-900 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
             >
-              {loading ? 'در حال ثبت سفارش...' : 'ثبت نهایی سفارش'}
+              {loading ? 'در حال ثبت سفارش...' : items.some((item) => item.priceCurrencyCode === 'USD') ? 'پرداخت دلاری هنوز فعال نیست' : hasMixedCurrency ? 'سبد ارزها را جدا کنید' : 'ثبت نهایی سفارش'}
             </button>
           </div>
         )}
