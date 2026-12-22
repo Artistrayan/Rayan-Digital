@@ -3,8 +3,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createApiApp } from '../apps/api/src/app.ts';
-import { db, categories, licenseKeys, orderItems, orders, pool, productReviews, products, sellers, users } from '../packages/database/index.ts';
-import { assignRoleToUser } from '../apps/api/src/modules/rbac/service.ts';
+import { db, categories, licenseKeys, orders, pool, products, sellers, users } from '../packages/database/index.ts';
 import { listPublicProducts } from '../apps/api/src/modules/products/service.ts';
 
 
@@ -14,7 +13,6 @@ const testEmail = `vitest.user.${runId}@example.com`;
 const testShopSlug = `vitest-shop-${runId}`;
 
 let createdUserId: number | null = null;
-let secondaryUserId: number | null = null;
 let sessionToken = '';
 let testInventoryProductId: number | null = null;
 let originalInventoryDeliveryType: string | null = null;
@@ -24,11 +22,9 @@ let testLicenseKeyId: number | null = null;
 let testCategoryProductId: number | null = null;
 let originalProductCategoryId: number | null = null;
 let nestedCategoryIds: number[] = [];
-let testReviewId: number | null = null;
 
 describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
   afterAll(async () => {
-    if (testReviewId) await db.delete(productReviews).where(eq(productReviews.id, testReviewId));
     if (testLicenseKeyId) {
       await db.delete(licenseKeys).where(eq(licenseKeys.id, testLicenseKeyId));
     }
@@ -55,10 +51,6 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
       // restrict deletion. Archive the test seller and user instead.
       await db.update(sellers).set({ isTestFixture: true }).where(eq(sellers.userId, createdUserId));
       await db.update(users).set({ isTestFixture: true }).where(eq(users.id, createdUserId));
-    }
-    if (secondaryUserId) {
-      await db.delete(orders).where(eq(orders.buyerId, secondaryUserId));
-      await db.delete(users).where(eq(users.id, secondaryUserId));
     }
     await pool.end();
   });
