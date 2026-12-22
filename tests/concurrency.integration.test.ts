@@ -50,7 +50,7 @@ const createdOrderIds: number[] = [];
 
 describe('Rayan Digital Market PostgreSQL Concurrency, Lifecycle & Hardening Tests', () => {
   afterAll(async () => {
-    const userIds = [buyer1Id, buyer2Id, sellerUserId].filter((id): id is number => id !== null);
+    const userIds = [buyer1Id, buyer2Id].filter((id): id is number => id !== null);
 
     if (createdOrderIds.length > 0) {
       await db.delete(ledgerEntries).where(inArray(ledgerEntries.orderId, createdOrderIds));
@@ -73,7 +73,12 @@ describe('Rayan Digital Market PostgreSQL Concurrency, Lifecycle & Hardening Tes
       await db.delete(categories).where(eq(categories.id, categoryId));
     }
     if (sellerId !== null) {
-      await db.delete(sellers).where(eq(sellers.id, sellerId));
+      // Financial books are durable audit records. Keep test sellers but
+      // archive them so cleanup never deletes or mutates financial history.
+      await db.update(sellers).set({ isTestFixture: true }).where(eq(sellers.id, sellerId));
+    }
+    if (sellerUserId !== null) {
+      await db.update(users).set({ isTestFixture: true }).where(eq(users.id, sellerUserId));
     }
     if (userIds.length > 0) {
       await db.delete(notifications).where(inArray(notifications.userId, userIds));
