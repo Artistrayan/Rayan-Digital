@@ -13,7 +13,7 @@ interface SellerDto {
   shopName: string;
   shopSlug: string;
   description: string;
-  shebaNumber: string;
+  shebaNumber: string | null;
   supportPhone: string;
   kycStatus: string;
   status: string;
@@ -124,7 +124,6 @@ export function SellerPortalView({
   const [shopSlug, setShopSlug] = useState('');
   const [description, setDescription] = useState('');
   const [nationalId, setNationalId] = useState('');
-  const [shebaNumber, setShebaNumber] = useState('');
   const [supportPhone, setSupportPhone] = useState('');
 
   // New Product Form
@@ -224,7 +223,6 @@ export function SellerPortalView({
           shopSlug,
           description,
           nationalId,
-          shebaNumber,
           supportPhone,
         }),
       });
@@ -381,7 +379,6 @@ export function SellerPortalView({
             <input type="text" required value={nationalId} onChange={(e) => setNationalId(e.target.value)} placeholder="کد ملی ۱۰ رقمی" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             <input type="text" required value={supportPhone} onChange={(e) => setSupportPhone(e.target.value)} placeholder="09123456789" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </div>
-          <input type="text" required value={shebaNumber} onChange={(e) => setShebaNumber(e.target.value)} placeholder="شماره شبا (IR...۲۴ رقم)" dir="ltr" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           <textarea required rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="توضیحات فروشگاه و نوع محصولات دیجیتال" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           <button type="submit" className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-slate-800">
             ارسال درخواست فروشندگی
@@ -412,7 +409,7 @@ export function SellerPortalView({
                     </span>
                   </div>
                   <p className="text-xs text-slate-600">
-                    کارمزد پلتفرم: {(seller.commissionBps / 100).toFixed(1)}٪ · شبا: {seller.shebaNumber}
+                    کارمزد پلتفرم: {(seller.commissionBps / 100).toFixed(1)}٪ · مقصد تسویه USDT/TRC20 در زمان فعال‌شدن مسیر امن ثبت می‌شود.
                   </p>
                 </div>
 
