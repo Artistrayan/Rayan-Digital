@@ -39,6 +39,28 @@ interface OverviewMetrics {
   refundedIrr?: number;
 }
 
+interface SellerBookAdminRow {
+  bookId: number;
+  sellerId: number;
+  shopName: string;
+  currencyCode: 'USD' | 'USDT';
+  totalInMinor: string;
+  totalOutMinor: string;
+  bookBalanceMinor: string;
+  pendingSettlementMinor: string;
+  settledIncomeMinor: string;
+  updatedAt: string;
+}
+
+function formatFinancialMinor(minor: string, currency: 'USD' | 'USDT'): string {
+  const digits = currency === 'USD' ? 2 : 6;
+  const amount = BigInt(minor || '0');
+  const scale = 10n ** BigInt(digits);
+  const whole = (amount / scale).toLocaleString('en-US');
+  const fraction = (amount % scale).toString().padStart(digits, '0');
+  return `${whole}.${fraction} ${currency}`;
+}
+
 interface LedgerReconciliationReport {
   generatedAt: string;
   healthy: boolean;
@@ -69,7 +91,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
   const [disputes, setDisputes] = useState<Array<{ id: number; orderId: number; orderItemId: number; reason: string; status: string; resolution: string | null }>>([]);
   const [refunds, setRefunds] = useState<Array<{ id: number; orderId: number; refundType: string; amountIrr: number; reason: string; status: string }>>([]);
   const [payouts, setPayouts] = useState<Array<{ id: number; sellerId: number; amountIrr: number; shebaSnapshot: string; status: string; bankReference: string | null }>>([]);
-  const [ledgerReport, setLedgerReport] = useState<LedgerReconciliationReport | null>(null);
+  const [ledgerReport, setLedgerReport] = useState<LedgerReconciliationReport | null>(null);\n  const [sellerBooks, setSellerBooks] = useState<SellerBookAdminRow[]>([]);
   const [assets, setAssets] = useState<Array<{ id: number; productId: number; originalFilename: string; scanStatus: string; scanEngine: string | null; scanSummary: string | null }>>([]);
   const [auditLogs, setAuditLogs] = useState<Array<{ id: number; action: string; targetType: string; targetId: string; createdAt: string }>>([]);
   const [stalePayments, setStalePayments] = useState<ReconciliationTransaction[]>([]);
@@ -120,7 +142,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
       setCategories(cats.categories);
       if (qStat) setQueuesStatus(qStat);
 
-      const [uRes, oRes, dRes, rRes, pRes, lRes, aRes, reviewRes] = await Promise.all([
+      const [uRes, oRes, dRes, rRes, pRes, lRes, aRes, reviewRes, booksRes] = await Promise.all([
         apiRequest<{ users: typeof users }>('/admin/users').catch(() => null),
         apiRequest<{ orders: typeof orders }>('/admin/orders').catch(() => null),
         apiRequest<{ disputes: typeof disputes }>('/admin/disputes').catch(() => null),
@@ -128,7 +150,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
         apiRequest<{ payouts: typeof payouts }>('/ledger/payouts/admin').catch(() => null),
         apiRequest<LedgerReconciliationReport>('/ledger/reconciliation').catch(() => null),
         apiRequest<{ assets: typeof assets }>('/admin/assets').catch(() => null),
-        canModerateReviews ? apiRequest<{ reviews: typeof reviewQueue }>('/admin/reviews?status=pending').catch(() => null) : Promise.resolve(null),
+        canModerateReviews ? apiRequest<{ reviews: typeof reviewQueue }>('/admin/reviews?status=pending').catch(() => null) : Promise.resolve(null),\n        session?.permissions.includes('admin:ledger_read') ? apiRequest<{ books: SellerBookAdminRow[] }>('/accounting/seller-books').catch(() => null) : Promise.resolve(null),
       ]);
       if (uRes) setUsers(uRes.users);
       if (oRes) setOrders(oRes.orders);
@@ -137,7 +159,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
       if (pRes) setPayouts(pRes.payouts);
       if (lRes) setLedgerReport(lRes);
       if (aRes) setAssets(aRes.assets);
-      if (reviewRes) setReviewQueue(reviewRes.reviews);
+      if (reviewRes) setReviewQueue(reviewRes.reviews);\n      if (booksRes) setSellerBooks(booksRes.books);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'خطا در دریافت اطلاعات مدیریت.');
     }
@@ -808,38 +830,43 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
             </section>
           )}
 
-          <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-            <h3 className="text-sm font-bold text-slate-900">بررسی درخواست‌های تسویه فروشندگان</h3>
-            {payouts.length === 0 ? (
-              <p className="text-xs text-slate-500">درخواست تسویه‌ای ثبت نشده است.</p>
-            ) : (
-              <div className="divide-y divide-slate-100 text-xs">
-                {payouts.map((p) => (
-                  <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                    <div>
-                      <p className="font-mono-num font-semibold text-slate-900">
-                        فروشنده #{p.sellerId} · {formatUSD(p.amountIrr)} · {p.status}
-                      </p>
-                      <p className="font-mono-num text-slate-500">{p.shebaSnapshot}</p>
-                    </div>
-                    {p.status === 'pending' && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="text"
-                          value={payoutRefMap[p.id] || ''}
-                          onChange={(e) => setPayoutRefMap((prev) => ({ ...prev, [p.id]: e.target.value }))}
-                          placeholder="شماره پیگیری بانکی"
-                          dir="ltr"
-                          className="rounded border border-slate-300 px-2.5 py-1 text-xs"
-                        />
-                        <button type="button" onClick={() => reviewPayout(p.id, 'approve_and_settle')} className="rounded bg-emerald-700 px-2.5 py-1 text-white">ثبت تسویه</button>
-                        <button type="button" onClick={() => reviewPayout(p.id, 'reject')} className="rounded border border-red-200 px-2.5 py-1 text-red-700">رد و آزادسازی</button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+          <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">دفاتر مالی مستقل فروشندگان</h3>
+              <p className="mt-1 text-xs text-slate-500">USD و USDT جداگانه نمایش داده می‌شوند؛ درآمد خالص فقط مبلغ تسویه‌شده است.</p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[900px] text-right text-xs">
+                <thead className="border-b border-slate-200 text-slate-500">
+                  <tr>
+                    <th className="py-2 pl-3">فروشنده</th>
+                    <th className="py-2 pl-3">ارز</th>
+                    <th className="py-2 pl-3">مجموع ورود</th>
+                    <th className="py-2 pl-3">مجموع خروج</th>
+                    <th className="py-2 pl-3">مانده دفتر</th>
+                    <th className="py-2 pl-3">در انتظار تسویه</th>
+                    <th className="py-2">درآمد خالص تسویه‌شده</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-mono-num">
+                  {sellerBooks.map((book) => (
+                    <tr key={book.bookId}>
+                      <td className="py-2 pl-3 font-sans font-medium text-slate-900">{book.shopName} · #{book.sellerId}</td>
+                      <td className="py-2 pl-3">{book.currencyCode}</td>
+                      <td className="py-2 pl-3">{formatFinancialMinor(book.totalInMinor, book.currencyCode)}</td>
+                      <td className="py-2 pl-3">{formatFinancialMinor(book.totalOutMinor, book.currencyCode)}</td>
+                      <td className="py-2 pl-3 font-bold">{formatFinancialMinor(book.bookBalanceMinor, book.currencyCode)}</td>
+                      <td className="py-2 pl-3">{formatFinancialMinor(book.pendingSettlementMinor, book.currencyCode)}</td>
+                      <td className="py-2 font-bold">{formatFinancialMinor(book.settledIncomeMinor, book.currencyCode)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {sellerBooks.length === 0 && <p className="py-4 text-xs text-slate-500">هنوز دفتر مالی فروشنده‌ای ثبت نشده است.</p>}
+            </div>
+          </section>
+          <section className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-6 text-amber-800">
+            تسویه بانکی قدیمی مبتنی بر IRR غیرفعال است. هیچ درخواست تسویه قدیمی از این پنل نباید تأیید شود؛ تسویه USD/USDT پس از تکمیل مسیر پرداخت و ثبت اسناد قطعی فعال خواهد شد.
           </section>
 
           {canReconcilePayments && (
