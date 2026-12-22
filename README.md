@@ -40,3 +40,4 @@ npm run build  # Production Frontend Build
 - [معماری امنیت](docs/SECURITY.md)
 - [استقرار و زیرساخت](docs/DEPLOYMENT.md)
 - [نقشه راه توسعه](docs/ROADMAP.md)
+- [سیاست مالی و پرداخت: IRR، USD و USDT](docs/FINANCIAL_POLICY.md)
