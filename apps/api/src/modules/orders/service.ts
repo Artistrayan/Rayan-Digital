@@ -160,6 +160,9 @@ export async function createOrderFromCart(
       throw new AppError(409, 'MIXED_CURRENCY_CART', 'سبد خرید نمی‌تواند هم‌زمان شامل محصولات ریالی و دلاری باشد. سفارش‌ها را بر اساس ارز جداگانه ثبت کنید.');
     }
     const orderCurrencyCode = currencyCodes[0] as 'IRR' | 'USD';
+    if (orderCurrencyCode !== 'USD') {
+      throw new AppError(409, 'IRR_CHECKOUT_DISABLED', 'ثبت سفارش جدید با قیمت ریالی غیرفعال است؛ قیمت‌گذاری فعلی بازار فقط USD است.');
+    }
 
     const lineCalculations = cart.map((row) => {
       const commissionBps = row.seller?.commissionBps ?? appConfig.defaultCommissionBps;
