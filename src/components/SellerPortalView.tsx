@@ -434,7 +434,7 @@ export function SellerPortalView({
                             <p className="mt-1 break-all font-mono-num text-sm font-bold">{formatBookAmount(book.totalOutMinor, book.currencyCode)}</p>
                           </div>
                           <div className="rounded-lg bg-slate-50 p-3">
-                            <p className="text-xs text-slate-500">مانده دفتر</p>
+                            <p className="text-xs text-slate-500">مانده دفتر (منفی = بدهی فروشنده به بازار)</p>
                             <p className="mt-1 break-all font-mono-num text-sm font-bold">{formatBookAmount(book.bookBalanceMinor, book.currencyCode)}</p>
                           </div>
                           <div className="rounded-lg bg-slate-50 p-3">
