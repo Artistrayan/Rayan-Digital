@@ -48,11 +48,11 @@ adminRouter.get('/overview', requirePermission('admin:audit_read'), async (_req,
       [quarantinedAssets],
       [salesTotals],
     ] = await Promise.all([
-      db.select({ c: sql<string>`count(*)` }).from(users),
-      db.select({ c: sql<string>`count(*)` }).from(sellers),
+      db.select({ c: sql<string>`count(*)` }).from(users).where(eq(users.isTestFixture, false)),
+      db.select({ c: sql<string>`count(*)` }).from(sellers).where(eq(sellers.isTestFixture, false)),
       db.select({ c: sql<string>`count(*)` }).from(products),
       db.select({ c: sql<string>`count(*)` }).from(orders),
-      db.select({ c: sql<string>`count(*)` }).from(sellers).where(eq(sellers.status, 'pending_review')),
+      db.select({ c: sql<string>`count(*)` }).from(sellers).where(and(eq(sellers.status, 'pending_review'), eq(sellers.isTestFixture, false))),
       db.select({ c: sql<string>`count(*)` }).from(products).where(eq(products.status, 'pending_review')),
       db.select({ c: sql<string>`count(*)` }).from(payoutRequests).where(eq(payoutRequests.status, 'pending')),
       db.select({ c: sql<string>`count(*)` }).from(disputes).where(eq(disputes.status, 'open')),
@@ -106,6 +106,7 @@ adminRouter.get('/users', requirePermission('admin:users_manage'), async (_req, 
         createdAt: users.createdAt,
       })
       .from(users)
+      .where(eq(users.isTestFixture, false))
       .orderBy(desc(users.createdAt))
       .limit(100);
 
