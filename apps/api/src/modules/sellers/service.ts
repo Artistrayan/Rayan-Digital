@@ -7,6 +7,7 @@ import {
   orderItems,
   orders,
   products,
+  productReviews,
   sellers,
   users,
 } from '../../../../../packages/database/index.ts';
@@ -160,8 +161,24 @@ export async function getPublicSellerShop(shopSlug: string) {
     .where(eq(products.sellerId, seller.id))
     .orderBy(desc(products.createdAt));
 
+  // Seller reputation is aggregated only from approved reviews attached to
+  // paid and delivered order items; product review eligibility is enforced
+  // at creation time by the products review endpoint.
+  const [rating] = await db
+    .select({
+      count: sql<string>`count(*)`,
+      average: sql<string>`COALESCE(AVG(${productReviews.rating}), 0)`,
+    })
+    .from(productReviews)
+    .innerJoin(orderItems, eq(productReviews.orderItemId, orderItems.id))
+    .where(sql`${orderItems.sellerId} = ${seller.id} AND ${productReviews.status} = 'approved'`);
+
   return {
-    shop: seller,
+    shop: {
+      ...seller,
+      ratingCount: Number(rating?.count || 0),
+      averageRating: Number(Number(rating?.average || 0).toFixed(2)),
+    },
     products: shopProducts.filter((p) => p.status === 'approved'),
   };
 }
