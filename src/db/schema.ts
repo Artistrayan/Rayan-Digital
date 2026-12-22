@@ -674,6 +674,8 @@ export const payoutRequests = pgTable(
   (table) => [
     index('payout_requests_seller_idx').on(table.sellerId),
     index('payout_requests_status_idx').on(table.status),
+    index('payout_requests_network_status_idx').on(table.networkCode, table.status, table.createdAt),
+    uniqueIndex('payout_requests_transaction_hash_uidx').on(table.transactionHash).where(sql`${table.transactionHash} IS NOT NULL`),
   ],
 );
 
@@ -845,6 +847,7 @@ export const accountingFxRates = pgTable('accounting_fx_rates', {
 }, (table) => [
   uniqueIndex('accounting_fx_rates_pair_observed_uidx').on(table.baseCurrencyCode, table.quoteCurrencyCode, table.observedAt, table.source),
   index('accounting_fx_rates_pair_observed_idx').on(table.baseCurrencyCode, table.quoteCurrencyCode, table.observedAt),
+  index('accounting_fx_rates_valid_until_idx').on(table.baseCurrencyCode, table.quoteCurrencyCode, table.validUntil),
 ]);
 
 export const accountingSettings = pgTable('accounting_settings', {
