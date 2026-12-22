@@ -62,6 +62,7 @@ export const users = pgTable(
     bio: text('bio'),
     roleCode: text('role_code').notNull().default('customer'),
     isActive: boolean('is_active').notNull().default(true),
+    isTestFixture: boolean('is_test_fixture').notNull().default(false),
     emailVerified: boolean('email_verified').notNull().default(false),
     lastLoginAt: timestamp('last_login_at'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
@@ -70,6 +71,7 @@ export const users = pgTable(
   (table) => [
     index('users_role_code_idx').on(table.roleCode),
     index('users_created_at_idx').on(table.createdAt),
+    index('users_test_fixture_idx').on(table.isTestFixture),
   ],
 );
 
