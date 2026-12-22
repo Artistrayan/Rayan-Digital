@@ -409,6 +409,15 @@ export async function createSellerPayoutRequest(
   input: { amountIrr: number; idempotencyKey: string },
   req: Request,
 ) {
+  // Legacy payout requests are IRR/bank-account based. The current marketplace
+  // policy is USD-priced with USDT/TRC20 settlement through an independent escrow
+  // rail, which is not configured. Never create a misleading or withdrawable
+  // legacy request while that rail is unavailable.
+  throw new AppError(
+    503,
+    'USDT_PAYOUT_RAIL_NOT_CONFIGURED',
+    'درخواست برداشت تا اتصال و تأیید مسیر امن تسویه USDT روی TRON غیرفعال است؛ هیچ برداشت ریالی یا بانکی ثبت نمی‌شود.',
+  );
   const [seller] = await db.select().from(sellers).where(eq(sellers.userId, userId)).limit(1);
   if (!seller || seller.status !== 'approved') {
     throw new AppError(403, 'SELLER_NOT_APPROVED', 'فقط فروشندگان تأییدشده مجاز به ثبت درخواست تسویه هستند.');
@@ -541,6 +550,13 @@ export async function adminReviewPayoutRequest(
   },
   req: Request,
 ) {
+  if (input.action === 'approve_and_settle') {
+    throw new AppError(
+      409,
+      'VERIFIED_CHAIN_PAYOUT_REQUIRED',
+      'تأیید مدیر به‌تنهایی اثبات انتقال وجه نیست. تسویه فقط پس از انتقال واقعی USDT و تأیید مستقل تراکنش زنجیره مجاز خواهد بود.',
+    );
+  }
   const result = await db.transaction(async (tx) => {
     const [payout] = await tx
       .select()
