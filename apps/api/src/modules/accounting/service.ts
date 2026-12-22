@@ -416,7 +416,7 @@ export async function recordVerifiedSellerRefund(
       AND currency_code = ${input.currencyCode}
       AND order_id = ${input.orderId}
       AND order_item_id = ${input.orderItemId}
-      AND entry_type IN ('gross_sale', 'commission', 'refund')
+      AND entry_type IN ('gross_sale', 'commission', 'refund', 'refund_commission_reversal')
   `);
   const itemRemaining = BigInt(String((itemRemainingResult.rows[0] as Record<string, unknown> | undefined)?.remaining ?? '0'));
   if (itemRemaining < sellerNet) {
@@ -427,7 +427,7 @@ export async function recordVerifiedSellerRefund(
     SELECT COALESCE(SUM(
       CASE
         WHEN entry_type = 'commission' THEN amount_minor
-        WHEN entry_type = 'refund' THEN -COALESCE((metadata->>'commissionRefundMinor')::numeric, 0)
+        WHEN entry_type = 'refund_commission_reversal' THEN -COALESCE((metadata->>'commissionRefundMinor')::numeric, 0)
         ELSE 0
       END
     ), 0)::text AS remaining
@@ -436,7 +436,7 @@ export async function recordVerifiedSellerRefund(
       AND currency_code = ${input.currencyCode}
       AND order_id = ${input.orderId}
       AND order_item_id = ${input.orderItemId}
-      AND entry_type IN ('commission', 'refund')
+      AND entry_type IN ('commission', 'refund_commission_reversal')
   `);
   const commissionRemaining = BigInt(String((commissionRemainingResult.rows[0] as Record<string, unknown> | undefined)?.remaining ?? '0'));
   if (commission > commissionRemaining) {
@@ -513,17 +513,28 @@ export async function recordVerifiedSellerRefund(
   });
   if (!posted.created) return posted.id;
 
-  if (sellerNet > 0n) {
+  await tx.execute(sql`
+    INSERT INTO seller_financial_ledger_entries
+      (book_id, seller_id, currency_code, journal_id, entry_type, direction,
+       amount_minor, pending_delta_minor, settled_delta_minor, order_id,
+       order_item_id, idempotency_key, description, metadata)
+    VALUES
+      (${Number(book.id)}, ${input.sellerId}, ${input.currencyCode}, ${posted.id}, 'refund', 'out',
+       ${gross.toString()}::numeric, -${pendingRefund.toString()}::numeric,
+       -${settledRefund.toString()}::numeric, ${input.orderId}, ${input.orderItemId},
+       ${input.idempotencyKey + ':seller-ledger-gross'}, ${'مبلغ ناخالص بازپرداخت سفارش ' + input.orderNumber},
+       ${JSON.stringify({ refundEvidenceRef: input.refundEvidenceRef, refundReference: input.refundReference })}::jsonb)
+  `);
+  if (commission > 0n) {
     await tx.execute(sql`
       INSERT INTO seller_financial_ledger_entries
         (book_id, seller_id, currency_code, journal_id, entry_type, direction,
          amount_minor, pending_delta_minor, settled_delta_minor, order_id,
          order_item_id, idempotency_key, description, metadata)
       VALUES
-        (${Number(book.id)}, ${input.sellerId}, ${input.currencyCode}, ${posted.id}, 'refund', 'out',
-         ${sellerNet.toString()}::numeric, -${pendingRefund.toString()}::numeric,
-         -${settledRefund.toString()}::numeric, ${input.orderId}, ${input.orderItemId},
-         ${input.idempotencyKey + ':seller-ledger'}, ${'بازپرداخت سهم فروشنده سفارش ' + input.orderNumber},
+        (${Number(book.id)}, ${input.sellerId}, ${input.currencyCode}, ${posted.id}, 'refund_commission_reversal', 'in',
+         ${commission.toString()}::numeric, 0, 0, ${input.orderId}, ${input.orderItemId},
+         ${input.idempotencyKey + ':seller-ledger-commission'}, ${'برگشت کمیسیون سفارش ' + input.orderNumber},
          ${JSON.stringify({ refundEvidenceRef: input.refundEvidenceRef, refundReference: input.refundReference, commissionRefundMinor: commission.toString() })}::jsonb)
     `);
   }
