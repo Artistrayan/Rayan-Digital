@@ -677,6 +677,7 @@ export const payoutRequests = pgTable(
     index('payout_requests_network_status_idx').on(table.networkCode, table.status, table.createdAt),
     uniqueIndex('payout_requests_transaction_hash_uidx').on(table.transactionHash).where(sql`${table.transactionHash} IS NOT NULL`),
     check('payout_requests_status_ck', sql`${table.status} IN ('pending','reviewing','approved','processing','paid','settled','rejected','failed','cancelled')`),
+    check('payout_requests_usdt_paid_requires_chain_ck', sql`${table.settlementCurrencyCode} <> 'USDT' OR ${table.status} NOT IN ('paid','settled') OR (${table.transactionHash} IS NOT NULL AND ${table.chainVerifiedAt} IS NOT NULL AND ${table.chainVerificationProvider} IS NOT NULL)`),
   ],
 );
 
