@@ -49,9 +49,9 @@ accountingRouter.get('/accounts', ...adminRead, async (_req, res, next) => {
       SELECT a.id, a.account_code AS "accountCode", a.account_name AS "accountName",
              a.account_type AS "accountType", a.normal_balance AS "normalBalance",
              a.currency_code AS "currencyCode", a.is_active AS "isActive",
-             COALESCE(SUM(l.debit_minor) FILTER (WHERE j.status = 'posted'), 0)::text AS "totalDebitsMinor",
-             COALESCE(SUM(l.credit_minor) FILTER (WHERE j.status = 'posted'), 0)::text AS "totalCreditsMinor",
-             (COALESCE(SUM(l.debit_minor) FILTER (WHERE j.status = 'posted'), 0) - COALESCE(SUM(l.credit_minor) FILTER (WHERE j.status = 'posted'), 0))::text AS "netDebitMinor"
+             COALESCE(SUM(l.debit_minor) FILTER (WHERE j.status = 'posted' AND j.idempotency_key NOT LIKE 'test-%' AND j.idempotency_key NOT LIKE 'reverse-test-%' AND COALESCE(j.reference_type, '') NOT LIKE 'test%' AND COALESCE(j.metadata->>'test_fixture', 'false') <> 'true' AND COALESCE(j.metadata->>'test_fixture_reversal', 'false') <> 'true'), 0)::text AS "totalDebitsMinor",
+             COALESCE(SUM(l.credit_minor) FILTER (WHERE j.status = 'posted' AND j.idempotency_key NOT LIKE 'test-%' AND j.idempotency_key NOT LIKE 'reverse-test-%' AND COALESCE(j.reference_type, '') NOT LIKE 'test%' AND COALESCE(j.metadata->>'test_fixture', 'false') <> 'true' AND COALESCE(j.metadata->>'test_fixture_reversal', 'false') <> 'true'), 0)::text AS "totalCreditsMinor",
+             (COALESCE(SUM(l.debit_minor) FILTER (WHERE j.status = 'posted' AND j.idempotency_key NOT LIKE 'test-%' AND j.idempotency_key NOT LIKE 'reverse-test-%' AND COALESCE(j.reference_type, '') NOT LIKE 'test%' AND COALESCE(j.metadata->>'test_fixture', 'false') <> 'true' AND COALESCE(j.metadata->>'test_fixture_reversal', 'false') <> 'true'), 0) - COALESCE(SUM(l.credit_minor) FILTER (WHERE j.status = 'posted' AND j.idempotency_key NOT LIKE 'test-%' AND j.idempotency_key NOT LIKE 'reverse-test-%' AND COALESCE(j.reference_type, '') NOT LIKE 'test%' AND COALESCE(j.metadata->>'test_fixture', 'false') <> 'true' AND COALESCE(j.metadata->>'test_fixture_reversal', 'false') <> 'true'), 0))::text AS "netDebitMinor"
       FROM accounting_accounts a
       LEFT JOIN accounting_journal_lines l ON l.account_id = a.id
       LEFT JOIN accounting_journals j ON j.id = l.journal_id AND j.status = 'posted'
@@ -96,13 +96,13 @@ accountingRouter.get('/company-summary', ...adminRead, async (_req, res, next) =
     const result = await db.execute(sql`
       SELECT a.currency_code AS "currencyCode",
              SUM(CASE WHEN a.account_code IN ('4000', '4010')
-                      THEN l.credit_minor - l.debit_minor ELSE 0 END)::text AS "companyRevenueMinor",
+                      THEN l.credit_minor - l.debit_minor ELSE 0 END) FILTER (WHERE j.status = 'posted' AND j.idempotency_key NOT LIKE 'test-%' AND j.idempotency_key NOT LIKE 'reverse-test-%' AND COALESCE(j.reference_type, '') NOT LIKE 'test%' AND COALESCE(j.metadata->>'test_fixture', 'false') <> 'true' AND COALESCE(j.metadata->>'test_fixture_reversal', 'false') <> 'true')::text AS "companyRevenueMinor",
              SUM(CASE WHEN a.account_code = '2000'
-                      THEN l.credit_minor - l.debit_minor ELSE 0 END)::text AS "sellerNetPayableMinor",
+                      THEN l.credit_minor - l.debit_minor ELSE 0 END) FILTER (WHERE j.status = 'posted' AND j.idempotency_key NOT LIKE 'test-%' AND j.idempotency_key NOT LIKE 'reverse-test-%' AND COALESCE(j.reference_type, '') NOT LIKE 'test%' AND COALESCE(j.metadata->>'test_fixture', 'false') <> 'true' AND COALESCE(j.metadata->>'test_fixture_reversal', 'false') <> 'true')::text AS "sellerNetPayableMinor",
              SUM(CASE WHEN a.account_code = '1110'
-                      THEN l.debit_minor - l.credit_minor ELSE 0 END)::text AS "sellerReceivableMinor",
+                      THEN l.debit_minor - l.credit_minor ELSE 0 END) FILTER (WHERE j.status = 'posted' AND j.idempotency_key NOT LIKE 'test-%' AND j.idempotency_key NOT LIKE 'reverse-test-%' AND COALESCE(j.reference_type, '') NOT LIKE 'test%' AND COALESCE(j.metadata->>'test_fixture', 'false') <> 'true' AND COALESCE(j.metadata->>'test_fixture_reversal', 'false') <> 'true')::text AS "sellerReceivableMinor",
              SUM(CASE WHEN a.account_code = '2020'
-                      THEN l.credit_minor - l.debit_minor ELSE 0 END)::text AS "customerFundsHeldMinor"
+                      THEN l.credit_minor - l.debit_minor ELSE 0 END) FILTER (WHERE j.status = 'posted' AND j.idempotency_key NOT LIKE 'test-%' AND j.idempotency_key NOT LIKE 'reverse-test-%' AND COALESCE(j.reference_type, '') NOT LIKE 'test%' AND COALESCE(j.metadata->>'test_fixture', 'false') <> 'true' AND COALESCE(j.metadata->>'test_fixture_reversal', 'false') <> 'true')::text AS "customerFundsHeldMinor"
       FROM accounting_accounts a
       LEFT JOIN accounting_journal_lines l ON l.account_id = a.id
       LEFT JOIN accounting_journals j ON j.id = l.journal_id AND j.status = 'posted'
@@ -154,7 +154,7 @@ accountingRouter.get('/trial-balance', ...adminRead, async (_req, res, next) => 
     const result = await db.execute(sql`
       WITH posted_totals AS (
         SELECT a.id, a.account_code, a.account_name, a.account_type, a.currency_code,
-               COALESCE(SUM(l.debit_minor) FILTER (WHERE j.status = 'posted'), 0) - COALESCE(SUM(l.credit_minor) FILTER (WHERE j.status = 'posted'), 0) AS net_minor
+               COALESCE(SUM(l.debit_minor) FILTER (WHERE j.status = 'posted' AND j.idempotency_key NOT LIKE 'test-%' AND j.idempotency_key NOT LIKE 'reverse-test-%' AND COALESCE(j.reference_type, '') NOT LIKE 'test%' AND COALESCE(j.metadata->>'test_fixture', 'false') <> 'true' AND COALESCE(j.metadata->>'test_fixture_reversal', 'false') <> 'true'), 0) - COALESCE(SUM(l.credit_minor) FILTER (WHERE j.status = 'posted' AND j.idempotency_key NOT LIKE 'test-%' AND j.idempotency_key NOT LIKE 'reverse-test-%' AND COALESCE(j.reference_type, '') NOT LIKE 'test%' AND COALESCE(j.metadata->>'test_fixture', 'false') <> 'true' AND COALESCE(j.metadata->>'test_fixture_reversal', 'false') <> 'true'), 0) AS net_minor
         FROM accounting_accounts a
         LEFT JOIN accounting_journal_lines l ON l.account_id = a.id
         LEFT JOIN accounting_journals j ON j.id = l.journal_id AND j.status = 'posted'
@@ -173,7 +173,7 @@ accountingRouter.get('/trial-balance', ...adminRead, async (_req, res, next) => 
     const totals = await db.execute(sql`
       WITH posted_totals AS (
         SELECT a.currency_code,
-               COALESCE(SUM(l.debit_minor) FILTER (WHERE j.status = 'posted'), 0) - COALESCE(SUM(l.credit_minor) FILTER (WHERE j.status = 'posted'), 0) AS net_minor
+               COALESCE(SUM(l.debit_minor) FILTER (WHERE j.status = 'posted' AND j.idempotency_key NOT LIKE 'test-%' AND j.idempotency_key NOT LIKE 'reverse-test-%' AND COALESCE(j.reference_type, '') NOT LIKE 'test%' AND COALESCE(j.metadata->>'test_fixture', 'false') <> 'true' AND COALESCE(j.metadata->>'test_fixture_reversal', 'false') <> 'true'), 0) - COALESCE(SUM(l.credit_minor) FILTER (WHERE j.status = 'posted' AND j.idempotency_key NOT LIKE 'test-%' AND j.idempotency_key NOT LIKE 'reverse-test-%' AND COALESCE(j.reference_type, '') NOT LIKE 'test%' AND COALESCE(j.metadata->>'test_fixture', 'false') <> 'true' AND COALESCE(j.metadata->>'test_fixture_reversal', 'false') <> 'true'), 0) AS net_minor
         FROM accounting_accounts a
         LEFT JOIN accounting_journal_lines l ON l.account_id = a.id
         LEFT JOIN accounting_journals j ON j.id = l.journal_id AND j.status = 'posted'
