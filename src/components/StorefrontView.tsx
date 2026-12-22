@@ -51,6 +51,9 @@ export interface ProductListItem {
   deliveryType: DeliveryType;
   priceIrr: number;
   compareAtPriceIrr: number | null;
+  priceCurrencyCode: 'IRR' | 'USD';
+  priceAmountMinor: number;
+  compareAtPriceAmountMinor: number | null;
   status: string;
   attributes: Record<string, unknown>;
   manualInstructions: string | null;
@@ -72,6 +75,8 @@ interface PublicSellerShopResponse {
     slug: string;
     summary: string;
     priceIrr: number;
+    priceCurrencyCode: 'IRR' | 'USD';
+    priceAmountMinor: number;
     deliveryType: DeliveryType;
   }>;
 }
@@ -541,11 +546,11 @@ export function StorefrontView({
                   <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3.5">
                     <div>
                       <span className="font-mono-num text-sm font-bold text-slate-900">
-                        {formatUSD(product.priceIrr)}
+                        {new Intl.NumberFormat('en-US', { style: 'currency', currency: product.priceCurrencyCode, maximumFractionDigits: product.priceCurrencyCode === 'USD' ? 2 : 0 }).format(product.priceAmountMinor / (product.priceCurrencyCode === 'USD' ? 100 : 1))}
                       </span>
                       {product.compareAtPriceIrr && (
                         <span className="font-mono-num mr-2 text-xs text-slate-400 line-through">
-                          {formatUSD(product.compareAtPriceIrr)}
+                          {new Intl.NumberFormat('en-US', { style: 'currency', currency: product.priceCurrencyCode, maximumFractionDigits: product.priceCurrencyCode === 'USD' ? 2 : 0 }).format((product.compareAtPriceAmountMinor ?? product.compareAtPriceIrr) / (product.priceCurrencyCode === 'USD' ? 100 : 1))}
                         </span>
                       )}
                     </div>
@@ -718,7 +723,7 @@ export function StorefrontView({
 
               <div className="flex items-center justify-between border-t border-slate-100 pt-4">
                 <span className="font-mono-num text-lg font-bold text-slate-900">
-                  {formatUSD(activeProduct.priceIrr)}
+                  {new Intl.NumberFormat('en-US', { style: 'currency', currency: activeProduct.priceCurrencyCode, maximumFractionDigits: activeProduct.priceCurrencyCode === 'USD' ? 2 : 0 }).format(activeProduct.priceAmountMinor / (activeProduct.priceCurrencyCode === 'USD' ? 100 : 1))}
                 </span>
                 <button
                   type="button"
@@ -769,7 +774,7 @@ export function StorefrontView({
                       <p className="text-slate-500">{DELIVERY_TYPE_LABELS_FA[p.deliveryType]}</p>
                     </div>
                     <span className="font-mono-num font-bold text-slate-900">
-                      {formatUSD(p.priceIrr)}
+                      {new Intl.NumberFormat('en-US', { style: 'currency', currency: p.priceCurrencyCode, maximumFractionDigits: p.priceCurrencyCode === 'USD' ? 2 : 0 }).format(p.priceAmountMinor / (p.priceCurrencyCode === 'USD' ? 100 : 1))}
                     </span>
                   </div>
                 ))}
