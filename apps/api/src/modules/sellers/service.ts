@@ -1,4 +1,4 @@
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import type { Request } from 'express';
 import { appConfig } from '../../../../../packages/config/index.ts';
 import {
@@ -164,14 +164,26 @@ export async function getPublicSellerShop(shopSlug: string) {
   // Seller reputation is aggregated only from approved reviews attached to
   // paid and delivered order items; product review eligibility is enforced
   // at creation time by the products review endpoint.
-  const [rating] = await db
+  const orderRatings = db
     .select({
-      count: sql<string>`count(*)`,
-      average: sql<string>`COALESCE(AVG(${productReviews.rating}), 0)`,
+      orderId: orderItems.orderId,
+      average: sql<string>`AVG(${productReviews.rating})`.as('order_average'),
     })
     .from(productReviews)
     .innerJoin(orderItems, eq(productReviews.orderItemId, orderItems.id))
-    .where(sql`${orderItems.sellerId} = ${seller.id} AND ${productReviews.status} = 'approved'`);
+    .where(and(
+      eq(orderItems.sellerId, seller.id),
+      eq(productReviews.status, 'approved'),
+    ))
+    .groupBy(orderItems.orderId)
+    .as('seller_order_ratings');
+
+  const [rating] = await db
+    .select({
+      count: sql<string>`count(*)`,
+      average: sql<string>`COALESCE(AVG(${orderRatings.average}), 0)`,
+    })
+    .from(orderRatings);
 
   return {
     shop: {
