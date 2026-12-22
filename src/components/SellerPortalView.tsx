@@ -36,25 +36,39 @@ interface SellerOrderItemRow {
   orderCreatedAt: string;
 }
 
-interface SellerReportDto {
-  commissionBps: number;
-  orderItemsCount: number;
-  grossSalesIrr: number;
-  totalCommissionIrr: number;
-  totalNetEarningsIrr: number;
-  totalRefundedIrr: number;
-  availableBalanceIrr: number;
-  pendingPayoutsIrr: number;
-  settledPayoutsIrr: number;
+interface SellerFinancialBookDto {
+  id: number;
+  currencyCode: 'USD' | 'USDT';
+  totalInMinor: string;
+  totalOutMinor: string;
+  bookBalanceMinor: string;
+  pendingSettlementMinor: string;
+  settledIncomeMinor: string;
+  updatedAt: string;
 }
 
-interface PayoutRow {
-  id: number;
-  amountIrr: number;
-  shebaSnapshot: string;
-  status: string;
-  bankReference: string | null;
-  createdAt: string;
+interface SellerReportDto {
+  commissionBps: number;
+  financialBooks: SellerFinancialBookDto[];
+  recentFinancialEntries: Array<{
+    id: number;
+    currencyCode: 'USD' | 'USDT';
+    entryType: string;
+    direction: 'in' | 'out';
+    amountMinor: string;
+    description: string;
+    journalId: number;
+    createdAt: string;
+  }>;
+}
+
+function formatBookAmount(minor: string, currency: 'USD' | 'USDT'): string {
+  const digits = currency === 'USD' ? 2 : 6;
+  const amount = BigInt(minor || '0');
+  const scale = 10n ** BigInt(digits);
+  const whole = (amount / scale).toLocaleString('en-US');
+  const fraction = (amount % scale).toString().padStart(digits, '0');
+  return `${whole}.${fraction} ${currency}`;
 }
 
 interface ProductInventoryDto {
@@ -146,12 +160,355 @@ export function SellerPortalView({
       setMyProducts(prodRes.products);
 
       if (shopRes.seller) {
-        const [repRes, payRes] = await Promise.all([
-          apiRequest<{ report: SellerReportDto }>('/sellers/me/report').catch(() => null),
-          apiRequest<{ payouts: PayoutRow[] }>('/ledger/payouts/mine').catch(() => null),
-        ]);
+        const repRes = await apiRequest<{ report: SellerReportDto }>('/sellers/me/report').catch(() => null);
         if (repRes) setReport(repRes.report);
-        if (payRes) setPayouts(payRes.payouts);
+      }
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'خطا در بارگذاری پنل فروشنده.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, [session]);
+
+  const loadInventory = async (productId: number) => {
+    setSelectedProdId(productId);
+    setError(null);
+    try {
+      const data = await apiRequest<ProductInventoryDto>(`/products/${productId}/inventory`);
+      setInventory(data);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'خطا در دریافت موجودی محصول.');
+    }
+  };
+
+  if (!session) {
+    return (
+      <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-3">
+        <p className="text-sm text-slate-600">برای ثبت درخواست فروشندگی یا مدیریت محصولات وارد شوید.</p>
+        <button
+          type="button"
+          onClick={onRequireAuth}
+          className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white"
+        >
+          ورود به حساب کاربری
+        </button>
+      </div>
+    );
+  }
+
+  const selectedCat = categories.find((c) => c.id === categoryId) || null;
+
+  const handleApplySeller = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest('/sellers/apply', {
+        method: 'POST',
+        body: JSON.stringify({
+          shopName,
+          shopSlug,
+          description,
+          nationalId,
+          shebaNumber,
+          supportPhone,
+        }),
+      });
+      setNotice('درخواست فروشندگی و احراز هویت با موفقیت ثبت شد و در انتظار بررسی مدیر است.');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'ثبت درخواست ناموفق بود.');
+    }
+  };
+
+  const handleCreateProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest('/products', {
+        method: 'POST',
+        body: JSON.stringify({
+          categoryId,
+          title,
+          slug,
+          summary,
+          description: productDesc,
+          productType,
+          deliveryType,
+          priceCurrencyCode,
+          priceAmountMinor: priceCurrencyCode === 'USD' ? Math.round(Number(priceInput) * 100) : Math.round(Number(priceInput)),
+          attributes: dynAttrs,
+          submitForReview: true,
+        }),
+      });
+      setNotice('محصول ثبت شد و به صف بررسی مدیر ارسال گردید.');
+      setTitle('');
+      setSlug('');
+      setSummary('');
+      setProductDesc('');
+      await loadData();
+    } catch (err) {
+      if (err instanceof ApiClientError && err.details?.length) {
+        setError(err.details.map((d) => d.message).join(' | '));
+      } else {
+        setError(err instanceof ApiClientError ? err.message : 'خطا در ثبت محصول.');
+      }
+    }
+  };
+
+  const handleUploadLicenseKeys = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProdId) return;
+    setError(null);
+    setNotice(null);
+    const keys = licenseKeysText
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (keys.length === 0) return;
+
+    try {
+      const res = await apiRequest<{ addedCount: number }>(`/products/${selectedProdId}/license-keys`, {
+        method: 'POST',
+        body: JSON.stringify({ keys }),
+      });
+      setLicenseKeysText('');
+      setNotice(`${res.addedCount} کلید فعال‌سازی رمزنگاری‌شده اضافه شد.`);
+      await loadInventory(selectedProdId);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'خطا در افزودن کلید فعال‌سازی.');
+    }
+  };
+
+  const handleAssetFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!selectedProdId || !e.target.files?.[0]) return;
+    const file = e.target.files[0];
+    setUploadingFile(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const raw = String(reader.result || '');
+          const comma = raw.indexOf(',');
+          resolve(comma >= 0 ? raw.slice(comma + 1) : raw);
+        };
+        reader.onerror = () => reject(new Error('خواندن فایل ناموفق بود.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await apiRequest<{ asset: { scanStatus: string; originalFilename: string } }>(
+        `/products/${selectedProdId}/assets`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            filename: file.name,
+            mimeType: file.type || 'application/octet-stream',
+            contentBase64: base64,
+          }),
+        },
+      );
+      setNotice(`فایل «${res.asset.originalFilename}» بارگذاری شد · وضعیت اسکن: ${res.asset.scanStatus}`);
+      await loadInventory(selectedProdId);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'خطا در بارگذاری فایل.');
+    } finally {
+      setUploadingFile(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleFulfillSubmit = async (e: React.FormEvent, itemId: number) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/orders/items/${itemId}/fulfill`, {
+        method: 'POST',
+        body: JSON.stringify({
+          message: fulfillMessage,
+          ...(fulfillPayload.trim() ? { deliveryPayload: fulfillPayload.trim() } : {}),
+        }),
+      });
+      setFulfillItemId(null);
+      setFulfillMessage('');
+      setFulfillPayload('');
+      setNotice('تحویل دستی با موفقیت ثبت شد و برای خریدار اعلان ارسال گردید.');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'خطا در ثبت تحویل دستی.');
+    }
+  };
+
+rt React, { useEffect, useState } from 'react';
+import {
+  DELIVERY_TYPE_LABELS_FA,
+  PRODUCT_TYPE_LABELS_FA,
+  type DeliveryType,
+  type ProductType,
+} from '../../packages/contracts/index.ts';
+import { apiRequest, ApiClientError, formatUSD, type AuthSessionState } from '../lib/api.ts';
+import type { CategoryDto } from './StorefrontView.tsx';
+
+interface SellerDto {
+  id: number;
+  shopName: string;
+  shopSlug: string;
+  description: string;
+  shebaNumber: string;
+  supportPhone: string;
+  kycStatus: string;
+  status: string;
+  commissionBps: number;
+}
+
+interface SellerOrderItemRow {
+  orderItem: {
+    id: number;
+    productTitleSnapshot: string;
+    quantity: number;
+    lineTotalIrr: number;
+    sellerNetAmountIrr: number;
+    deliveryTypeSnapshot: string;
+    deliveryStatus: string;
+  };
+  orderNumber: string;
+  orderStatus: string;
+  paymentStatus: string;
+  orderCreatedAt: string;
+}
+
+interface SellerFinancialBookDto {
+  id: number;
+  currencyCode: 'USD' | 'USDT';
+  totalInMinor: string;
+  totalOutMinor: string;
+  bookBalanceMinor: string;
+  pendingSettlementMinor: string;
+  settledIncomeMinor: string;
+  updatedAt: string;
+}
+
+interface SellerReportDto {
+  commissionBps: number;
+  financialBooks: SellerFinancialBookDto[];
+  recentFinancialEntries: Array<{
+    id: number;
+    currencyCode: 'USD' | 'USDT';
+    entryType: string;
+    direction: 'in' | 'out';
+    amountMinor: string;
+    description: string;
+    journalId: number;
+    createdAt: string;
+  }>;
+}
+
+function formatBookAmount(minor: string, currency: 'USD' | 'USDT'): string {
+  const digits = currency === 'USD' ? 2 : 6;
+  const amount = BigInt(minor || '0');
+  const scale = 10n ** BigInt(digits);
+  const whole = (amount / scale).toLocaleString('en-US');
+  const fraction = (amount % scale).toString().padStart(digits, '0');
+  return `${whole}.${fraction} ${currency}`;
+}
+
+interface ProductInventoryDto {
+  productId: number;
+  licenseSummary: { available: number; reserved: number; allocated: number };
+  assets: Array<{
+    id: number;
+    originalFilename: string;
+    sizeBytes: number;
+    scanStatus: string;
+    scanEngine: string | null;
+    scanSummary: string | null;
+  }>;
+}
+
+type SellerTab = 'overview' | 'products' | 'orders';
+
+export function SellerPortalView({
+  session,
+  onRequireAuth,
+}: {
+  session: AuthSessionState | null;
+  onRequireAuth: () => void;
+}) {
+  const [tab, setTab] = useState<SellerTab>('overview');
+  const [seller, setSeller] = useState<SellerDto | null>(null);
+  const [report, setReport] = useState<SellerReportDto | null>(null);
+  const [orders, setOrders] = useState<SellerOrderItemRow[]>([]);
+  const [payouts, setPayouts] = useState<PayoutRow[]>([]);
+  const [myProducts, setMyProducts] = useState<
+    Array<{ id: number; title: string; slug: string; priceIrr: number; priceCurrencyCode: 'IRR' | 'USD'; priceAmountMinor: number; status: string; deliveryType?: string }>
+  >([]);
+  const [categories, setCategories] = useState<CategoryDto[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Seller Application Form
+  const [shopName, setShopName] = useState('');
+  const [shopSlug, setShopSlug] = useState('');
+  const [description, setDescription] = useState('');
+  const [nationalId, setNationalId] = useState('');
+  const [shebaNumber, setShebaNumber] = useState('');
+  const [supportPhone, setSupportPhone] = useState('');
+
+  // New Product Form
+  const [categoryId, setCategoryId] = useState<number>(0);
+  const [title, setTitle] = useState('');
+  const [slug, setSlug] = useState('');
+  const [summary, setSummary] = useState('');
+  const [productDesc, setProductDesc] = useState('');
+  const [productType, setProductType] = useState<ProductType>('software');
+  const [deliveryType, setDeliveryType] = useState<DeliveryType>('auto_file');
+  const [priceCurrencyCode, setPriceCurrencyCode] = useState<'IRR' | 'USD'>('USD');
+  const [priceInput, setPriceInput] = useState('19.99');
+  const [dynAttrs, setDynAttrs] = useState<Record<string, unknown>>({});
+
+  // Product Inventory (License Keys + Private File Upload)
+  const [selectedProdId, setSelectedProdId] = useState<number | null>(null);
+  const [inventory, setInventory] = useState<ProductInventoryDto | null>(null);
+  const [licenseKeysText, setLicenseKeysText] = useState('');
+  const [uploadingFile, setUploadingFile] = useState(false);
+
+  // Manual Fulfillment
+  const [fulfillItemId, setFulfillItemId] = useState<number | null>(null);
+  const [fulfillMessage, setFulfillMessage] = useState('');
+  const [fulfillPayload, setFulfillPayload] = useState('');
+
+  // Payout form
+  const [payoutAmount, setPayoutAmount] = useState('10.00');
+
+  const loadData = async () => {
+    if (!session) return;
+    setLoading(true);
+    try {
+      const [shopRes, catRes, prodRes] = await Promise.all([
+        apiRequest<{ seller: SellerDto | null; orders?: SellerOrderItemRow[] }>('/sellers/me/shop'),
+        apiRequest<{ categories: CategoryDto[] }>('/categories'),
+        apiRequest<{
+          products: Array<{ id: number; title: string; slug: string; priceIrr: number; priceCurrencyCode: 'IRR' | 'USD'; priceAmountMinor: number; status: string; deliveryType?: string }>;
+        }>('/products/mine'),
+      ]);
+      setSeller(shopRes.seller);
+      setOrders(shopRes.orders || []);
+      setCategories(catRes.categories);
+      if (catRes.categories.length > 0 && categoryId === 0) {
+        setCategoryId(catRes.categories[0].id);
+      }
+      setMyProducts(prodRes.products);
+
+      if (shopRes.seller) {
+        const repRes = await apiRequest<{ report: SellerReportDto }>('/sellers/me/report').catch(() => null);
+        if (repRes) setReport(repRes.report);
       }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'خطا در بارگذاری پنل فروشنده.');
@@ -361,14 +718,7 @@ export function SellerPortalView({
           <h2 className="text-xl font-bold text-slate-900">پنل فروشندگان و بازار چندفروشندگی</h2>
           <p className="text-xs text-slate-500">مدیریت فروشگاه، محصولات دیجیتال، موجودی فایل/لایسنس، تحویل سفارش‌ها و تسویه</p>
         </div>
-        {seller && (
-          <div className="text-left">
-            <p className="text-xs text-slate-500">موجودی قابل تسویه</p>
-            <p className="font-mono-num text-base font-bold text-slate-900">
-              {formatUSD(report?.availableBalanceIrr ?? 0)}
-            </p>
-          </div>
-        )}
+        {seller && <p className="text-xs text-slate-500">دفترهای مالی USD و USDT به‌صورت مستقل گزارش می‌شوند.</p>}
       </div>
 
       {error && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
@@ -421,65 +771,65 @@ export function SellerPortalView({
                 </div>
 
                 {report && (
-                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-                    <div className="rounded-xl border border-slate-200 bg-white p-4">
-                      <p className="text-xs text-slate-500">فروش ناخالص</p>
-                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatUSD(report.grossSalesIrr)}</p>
-                    </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4">
-                      <p className="text-xs text-slate-500">درآمد خالص</p>
-                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatUSD(report.totalNetEarningsIrr)}</p>
-                    </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4">
-                      <p className="text-xs text-slate-500">کمیسیون پلتفرم</p>
-                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatUSD(report.totalCommissionIrr)}</p>
-                    </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4">
-                      <p className="text-xs text-slate-500">بازپرداخت‌ها</p>
-                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatUSD(report.totalRefundedIrr)}</p>
-                    </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4">
-                      <p className="text-xs text-slate-500">تسویه در انتظار</p>
-                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatUSD(report.pendingPayoutsIrr)}</p>
-                    </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4">
-                      <p className="text-xs text-slate-500">تسویه‌شده</p>
-                      <p className="font-mono-num mt-1 text-base font-bold text-slate-900">{formatUSD(report.settledPayoutsIrr)}</p>
-                    </div>
+                  <div className="space-y-4">
+                    {report.financialBooks.map((book) => (
+                      <section key={book.id} className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+                        <div className="flex items-center justify-between gap-3">
+                          <h4 className="font-bold text-slate-900">دفتر مالی {book.currencyCode}</h4>
+                          <span className="text-[11px] text-slate-500">دفتر مستقل</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                          <div className="rounded-lg bg-slate-50 p-3">
+                            <p className="text-xs text-slate-500">مجموع ورود</p>
+                            <p className="mt-1 break-all font-mono-num text-sm font-bold">{formatBookAmount(book.totalInMinor, book.currencyCode)}</p>
+                          </div>
+                          <div className="rounded-lg bg-slate-50 p-3">
+                            <p className="text-xs text-slate-500">مجموع خروج</p>
+                            <p className="mt-1 break-all font-mono-num text-sm font-bold">{formatBookAmount(book.totalOutMinor, book.currencyCode)}</p>
+                          </div>
+                          <div className="rounded-lg bg-slate-50 p-3">
+                            <p className="text-xs text-slate-500">مانده دفتر</p>
+                            <p className="mt-1 break-all font-mono-num text-sm font-bold">{formatBookAmount(book.bookBalanceMinor, book.currencyCode)}</p>
+                          </div>
+                          <div className="rounded-lg bg-slate-50 p-3">
+                            <p className="text-xs text-slate-500">درآمد در انتظار تسویه</p>
+                            <p className="mt-1 break-all font-mono-num text-sm font-bold">{formatBookAmount(book.pendingSettlementMinor, book.currencyCode)}</p>
+                          </div>
+                          <div className="rounded-lg bg-slate-50 p-3">
+                            <p className="text-xs text-slate-500">درآمد خالص تسویه‌شده</p>
+                            <p className="mt-1 break-all font-mono-num text-sm font-bold">{formatBookAmount(book.settledIncomeMinor, book.currencyCode)}</p>
+                          </div>
+                        </div>
+                      </section>
+                    ))}
+                    {report.financialBooks.length === 0 && (
+                      <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">دفترهای مالی هنوز ایجاد نشده‌اند؛ با پشتیبانی تماس بگیرید.</p>
+                    )}
                   </div>
                 )}
               </div>
 
               <div className="space-y-6 lg:col-span-5">
-                {seller.status === 'approved' && (
-                  <form onSubmit={handleRequestPayout} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-                    <h3 className="text-sm font-bold text-slate-900">درخواست تسویه حساب</h3>
-                    <input type="number" min={10} step="0.01" value={payoutAmount} onChange={(e) => setPayoutAmount(e.target.value)} dir="ltr" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-                    <button type="submit" className="w-full rounded-lg bg-slate-900 py-2 text-xs font-medium text-white hover:bg-slate-800">
-                      ثبت درخواست تسویه به شبا
-                    </button>
-                  </form>
-                )}
-
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 space-y-2">
+                  <h3 className="text-sm font-bold text-amber-900">تسویه مالی</h3>
+                  <p className="text-xs leading-6 text-amber-800">درخواست تسویه بانکی IRR غیرفعال است. تسویه USD/USDT تا تکمیل و تأیید مسیر پرداخت امن و ثبت سند قطعی فعال نمی‌شود.</p>
+                  <p className="text-xs leading-6 text-amber-800">مبالغ پرداخت‌نشده فقط در «درآمد در انتظار تسویه» نمایش داده می‌شوند و جزو درآمد خالص تسویه‌شده نیستند.</p>
+                </div>
                 <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-                  <h3 className="text-sm font-bold text-slate-900">تاریخچه تسویه‌ها</h3>
-                  {payouts.length === 0 ? (
-                    <p className="text-xs text-slate-500">درخواست تسویه‌ای ثبت نشده است.</p>
-                  ) : (
+                  <h3 className="text-sm font-bold text-slate-900">آخرین گردش دفترکل</h3>
+                  {report?.recentFinancialEntries.length ? (
                     <div className="divide-y divide-slate-100 text-xs">
-                      {payouts.map((p) => (
-                        <div key={p.id} className="py-2.5 flex items-center justify-between gap-2">
+                      {report.recentFinancialEntries.map((entry) => (
+                        <div key={entry.id} className="py-2.5 flex items-start justify-between gap-3">
                           <div>
-                            <p className="font-mono-num font-semibold text-slate-900">{formatUSD(p.amountIrr)}</p>
-                            <p className="text-slate-500">{p.status}{p.bankReference ? ` · مرجع: ${p.bankReference}` : ''}</p>
+                            <p className="font-semibold text-slate-900">{entry.description}</p>
+                            <p className="text-slate-500">سند #{entry.journalId} · {entry.direction === 'in' ? 'ورود' : 'خروج'}</p>
                           </div>
-                          <span className="font-mono-num text-[11px] text-slate-400">
-                            {new Date(p.createdAt).toLocaleDateString('fa-IR')}
-                          </span>
+                          <span className="shrink-0 font-mono-num font-semibold">{formatBookAmount(entry.amountMinor, entry.currencyCode)}</span>
                         </div>
                       ))}
                     </div>
-                  )}
+                  ) : <p className="text-xs text-slate-500">هنوز حرکت مالی ثبت‌شده‌ای وجود ندارد.</p>}
                 </div>
               </div>
             </div>
