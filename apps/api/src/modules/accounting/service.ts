@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { LedgerTx } from '../ledger/service.ts';
 import { AppError } from '../../core/errors.ts';
@@ -64,7 +65,7 @@ async function postJournal(
     metadata?: Record<string, unknown>;
     lines: JournalLineInput[];
   },
-): Promise<number> {
+): Promise<{ id: number; created: boolean }> {
   assertBalanced(input.lines);
   const existing = await tx.execute(sql`
     SELECT id, currency_code, reference_type, reference_id, description
@@ -106,10 +107,10 @@ async function postJournal(
     if (JSON.stringify(normalize(priorLines.rows as Array<Record<string, unknown>>)) !== JSON.stringify(expected)) {
       throw new AppError(409, 'JOURNAL_IDEMPOTENCY_CONFLICT', 'سند موجود با محتوای درخواست جدید یکسان نیست.');
     }
-    return Number(prior.id);
+    return { id: Number(prior.id), created: false };
   }
 
-  const journalNumber = `RDM-${input.currencyCode}-${Date.now()}-${input.idempotencyKey.slice(-8).replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`;
+  const journalNumber = `RDM-${input.currencyCode}-${crypto.randomUUID().toUpperCase()}`;
   const created = await tx.execute(sql`
     INSERT INTO accounting_journals
       (journal_number, currency_code, reference_type, reference_id, description,
@@ -145,7 +146,7 @@ async function postJournal(
          ${line.debitMinor}::numeric, ${line.creditMinor}::numeric, ${line.memo})
     `);
   }
-  return journalId;
+  return { id: journalId, created: true };
 }
 
 /**
@@ -211,7 +212,7 @@ export async function recordVerifiedSellerSale(
     });
   }
 
-  const journalId = await postJournal(tx, {
+  const posted = await postJournal(tx, {
     currencyCode: input.currencyCode,
     referenceType: 'verified_escrow_sale',
     referenceId: String(input.orderId),
@@ -220,6 +221,8 @@ export async function recordVerifiedSellerSale(
     metadata: { paymentEvidenceRef: input.paymentEvidenceRef },
     lines,
   });
+  if (!posted.created) return posted.id;
+  const journalId = posted.id;
 
   for (const [sellerId, values] of [...bySeller.entries()].sort(([a], [b]) => a - b)) {
     const book = await tx.execute(sql`
@@ -289,7 +292,7 @@ export async function recordVerifiedSellerPayout(
     throw new AppError(409, 'PAYOUT_EXCEEDS_PENDING', 'مبلغ تسویه از درآمد در انتظار تسویه بیشتر است.');
   }
 
-  const journalId = await postJournal(tx, {
+  const posted = await postJournal(tx, {
     currencyCode: input.currencyCode,
     referenceType: 'verified_seller_payout',
     referenceId: input.idempotencyKey,
@@ -301,6 +304,8 @@ export async function recordVerifiedSellerPayout(
       { accountCode: '1010', debitMinor: '0', creditMinor: amount.toString(), memo: 'خروج وجه تسویه‌شده از حساب واسط' },
     ],
   });
+  if (!posted.created) return posted.id;
+  const journalId = posted.id;
 
   await tx.execute(sql`
     INSERT INTO seller_financial_ledger_entries
