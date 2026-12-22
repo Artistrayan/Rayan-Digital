@@ -28,6 +28,7 @@ export const PERMISSION_CODES = [
   'admin:audit_read',
   'admin:rbac_manage',
   'admin:ledger_read',
+  'admin:ledger_post',
   'admin:fx_rates_manage',
   'admin:payments_reconcile',
 ] as const;
