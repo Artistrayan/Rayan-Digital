@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { LedgerTx } from '../ledger/service.ts';
 import { AppError } from '../../core/errors.ts';
@@ -116,7 +116,7 @@ async function postJournal(
     return { id: Number(prior.id), created: false };
   }
 
-  const journalNumber = `RDM-${input.currencyCode}-${crypto.randomUUID().toUpperCase()}`;
+  const journalNumber = `RDM-${input.currencyCode}-${randomUUID().toUpperCase()}`;
   const created = await tx.execute(sql`
     INSERT INTO accounting_journals
       (journal_number, currency_code, reference_type, reference_id, description,
