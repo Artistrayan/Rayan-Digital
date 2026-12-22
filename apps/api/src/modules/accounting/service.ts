@@ -33,7 +33,7 @@ export function stableMetadataJson(value: unknown): string {
   return JSON.stringify(Object.fromEntries(Object.entries(parsed).sort(([a], [b]) => a.localeCompare(b))));
 }
 
-function assertBalancedJournalLines(lines: JournalLineInput[]): void {
+export function assertBalancedJournalLines(lines: JournalLineInput[]): void {
   if (lines.length < 2) {
     throw new AppError(400, 'INVALID_JOURNAL_LINES', 'سند حسابداری باید حداقل دو ردیف داشته باشد.');
   }
