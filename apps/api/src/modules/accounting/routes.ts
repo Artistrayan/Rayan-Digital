@@ -206,6 +206,8 @@ accountingRouter.get('/journals', ...adminRead, async (req, res, next) => {
              j.reference_id AS "referenceId", j.description, j.status,
              j.effective_at AS "effectiveAt", j.posted_at AS "postedAt",
              j.created_at AS "createdAt",
+             j.reversal_of AS "reversalOf",
+             (SELECT r.id FROM accounting_journals r WHERE r.reversal_of = j.id LIMIT 1) AS "reversedByJournalId",
              COALESCE(jsonb_agg(jsonb_build_object(
                'accountCode', a.account_code,
                'accountName', a.account_name,
