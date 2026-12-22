@@ -160,7 +160,7 @@ export const sellers = pgTable(
     shopSlug: text('shop_slug').notNull().unique(),
     description: text('description').notNull(),
     nationalId: text('national_id').notNull(),
-    shebaNumber: text('sheba_number').notNull(),
+    shebaNumber: text('sheba_number'),
     supportPhone: text('support_phone').notNull(),
     kycStatus: text('kyc_status').notNull().default('submitted'),
     status: text('status').notNull().default('pending_review'),
