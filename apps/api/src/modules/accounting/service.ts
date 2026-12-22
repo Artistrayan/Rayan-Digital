@@ -423,6 +423,26 @@ export async function recordVerifiedSellerRefund(
     throw new AppError(409, 'REFUND_EXCEEDS_ITEM_SELLER_INCOME', 'سهم بازپرداخت از درآمد باقی‌مانده این قلم سفارش بیشتر است.');
   }
 
+  const commissionRemainingResult = await tx.execute(sql`
+    SELECT COALESCE(SUM(
+      CASE
+        WHEN entry_type = 'commission' THEN amount_minor
+        WHEN entry_type = 'refund' THEN -COALESCE((metadata->>'commissionRefundMinor')::numeric, 0)
+        ELSE 0
+      END
+    ), 0)::text AS remaining
+    FROM seller_financial_ledger_entries
+    WHERE seller_id = ${input.sellerId}
+      AND currency_code = ${input.currencyCode}
+      AND order_id = ${input.orderId}
+      AND order_item_id = ${input.orderItemId}
+      AND entry_type IN ('commission', 'refund')
+  `);
+  const commissionRemaining = BigInt(String((commissionRemainingResult.rows[0] as Record<string, unknown> | undefined)?.remaining ?? '0'));
+  if (commission > commissionRemaining) {
+    throw new AppError(409, 'REFUND_EXCEEDS_ITEM_COMMISSION', 'مبلغ برگشت کمیسیون از کمیسیون باقی‌مانده این قلم سفارش بیشتر است.');
+  }
+
   const orderBalances = await tx.execute(sql`
     SELECT COALESCE(SUM(pending_delta_minor), 0)::text AS pending,
            COALESCE(SUM(settled_delta_minor), 0)::text AS settled
@@ -504,7 +524,7 @@ export async function recordVerifiedSellerRefund(
          ${sellerNet.toString()}::numeric, -${pendingRefund.toString()}::numeric,
          -${settledRefund.toString()}::numeric, ${input.orderId}, ${input.orderItemId},
          ${input.idempotencyKey + ':seller-ledger'}, ${'بازپرداخت سهم فروشنده سفارش ' + input.orderNumber},
-         ${JSON.stringify({ refundEvidenceRef: input.refundEvidenceRef, refundReference: input.refundReference })}::jsonb)
+         ${JSON.stringify({ refundEvidenceRef: input.refundEvidenceRef, refundReference: input.refundReference, commissionRefundMinor: commission.toString() })}::jsonb)
     `);
   }
   return posted.id;
