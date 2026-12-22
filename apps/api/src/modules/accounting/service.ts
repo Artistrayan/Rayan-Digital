@@ -300,7 +300,7 @@ export async function recordVerifiedSellerPayout(
       { accountCode: '2000', sellerId: input.sellerId, debitMinor: amount.toString(), creditMinor: '0', memo: input.description },
       { accountCode: '1010', debitMinor: '0', creditMinor: amount.toString(), memo: 'خروج وجه تسویه‌شده از حساب واسط' },
     ],
-  } as const;
+  };
 
   const priorJournal = await tx.execute(sql`
     SELECT id FROM accounting_journals WHERE idempotency_key = ${input.idempotencyKey} LIMIT 1
