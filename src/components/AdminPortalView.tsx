@@ -61,6 +61,26 @@ function formatFinancialMinor(minor: string, currency: 'USD' | 'USDT'): string {
   return `${whole}.${fraction} ${currency}`;
 }
 
+interface AccountingJournalRow {
+  id: number;
+  journalNumber: string;
+  currencyCode: 'USD' | 'USDT';
+  referenceType: string | null;
+  referenceId: string | null;
+  description: string;
+  status: string;
+  postedAt: string | null;
+  createdAt: string;
+  lines: Array<{
+    accountCode: string;
+    accountName: string;
+    sellerId: number | null;
+    debitMinor: string;
+    creditMinor: string;
+    memo: string | null;
+  }>;
+}
+
 interface CompanyFinancialSummaryRow {
   currencyCode: 'USD' | 'USDT';
   companyRevenueMinor: string;
@@ -100,6 +120,9 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
   const [ledgerReport, setLedgerReport] = useState<LedgerReconciliationReport | null>(null);
   const [sellerBooks, setSellerBooks] = useState<SellerBookAdminRow[]>([]);
   const [companyFinancialSummary, setCompanyFinancialSummary] = useState<CompanyFinancialSummaryRow[]>([]);
+  const [accountingJournals, setAccountingJournals] = useState<AccountingJournalRow[]>([]);
+  const [reversalJournalId, setReversalJournalId] = useState<number | null>(null);
+  const [reversalReason, setReversalReason] = useState('');
   const [assets, setAssets] = useState<Array<{ id: number; productId: number; originalFilename: string; scanStatus: string; scanEngine: string | null; scanSummary: string | null }>>([]);
   const [auditLogs, setAuditLogs] = useState<Array<{ id: number; action: string; targetType: string; targetId: string; createdAt: string }>>([]);
   const [stalePayments, setStalePayments] = useState<ReconciliationTransaction[]>([]);
@@ -149,7 +172,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
       setCategories(cats.categories);
       if (qStat) setQueuesStatus(qStat);
 
-      const [uRes, oRes, dRes, rRes, lRes, aRes, reviewRes, booksRes, companySummaryRes] = await Promise.all([
+      const [uRes, oRes, dRes, rRes, lRes, aRes, reviewRes, booksRes, companySummaryRes, journalsRes] = await Promise.all([
         apiRequest<{ users: typeof users }>('/admin/users').catch(() => null),
         apiRequest<{ orders: typeof orders }>('/admin/orders').catch(() => null),
         apiRequest<{ disputes: typeof disputes }>('/admin/disputes').catch(() => null),
@@ -159,6 +182,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
         canModerateReviews ? apiRequest<{ reviews: typeof reviewQueue }>('/admin/reviews?status=pending').catch(() => null) : Promise.resolve(null),
         session?.permissions.includes('admin:ledger_read') ? apiRequest<{ books: SellerBookAdminRow[] }>('/accounting/seller-books').catch(() => null) : Promise.resolve(null),
         session?.permissions.includes('admin:ledger_read') ? apiRequest<{ summary: CompanyFinancialSummaryRow[] }>('/accounting/company-summary').catch(() => null) : Promise.resolve(null),
+        session?.permissions.includes('admin:ledger_read') ? apiRequest<{ journals: AccountingJournalRow[] }>('/accounting/journals?limit=100').catch(() => null) : Promise.resolve(null),
       ]);
       if (uRes) setUsers(uRes.users);
       if (oRes) setOrders(oRes.orders);
@@ -169,6 +193,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
       if (reviewRes) setReviewQueue(reviewRes.reviews);
       if (booksRes) setSellerBooks(booksRes.books);
       if (companySummaryRes) setCompanyFinancialSummary(companySummaryRes.summary);
+      if (journalsRes) setAccountingJournals(journalsRes.journals);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'خطا در دریافت اطلاعات مدیریت.');
     }
@@ -450,6 +475,30 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
       await loadAdminData();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'خطا در بررسی اختلاف.');
+    }
+  };
+
+  const reverseJournal = async (journalId: number) => {
+    if (reversalReason.trim().length < 5) {
+      setError('برای معکوس‌سازی سند، علت حداقل ۵ نویسه‌ای وارد کنید.');
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/accounting/journals/${journalId}/reverse`, {
+        method: 'POST',
+        body: JSON.stringify({
+          reason: reversalReason.trim(),
+          idempotencyKey: `journal-reversal:${journalId}:${crypto.randomUUID()}`,
+        }),
+      });
+      setNotice(`سند معکوس برای سند #${journalId} ثبت شد؛ سند اصلی بدون تغییر باقی ماند.`);
+      setReversalJournalId(null);
+      setReversalReason('');
+      await loadAdminData();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'ثبت سند معکوس ناموفق بود.');
     }
   };
 
@@ -884,6 +933,65 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
                 </tbody>
               </table>
               {sellerBooks.length === 0 && <p className="py-4 text-xs text-slate-500">هنوز دفتر مالی فروشنده‌ای ثبت نشده است.</p>}
+            </div>
+          </section>
+          <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">اسناد قطعی حسابداری</h3>
+              <p className="mt-1 text-xs text-slate-500">اسناد و ردیف‌های ثبت‌شده قابل ویرایش یا حذف نیستند. اصلاح فقط با سند معکوس جدید انجام می‌شود.</p>
+            </div>
+            <div className="space-y-3">
+              {accountingJournals.map((journal) => (
+                <article key={journal.id} className="rounded-xl border border-slate-200 p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="font-semibold text-slate-900">{journal.journalNumber} · {journal.currencyCode}</p>
+                      <p className="mt-1 text-xs text-slate-500">{journal.description} · {journal.referenceType ?? 'بدون مرجع'}</p>
+                      {journal.referenceId && <p className="text-xs text-slate-500">مرجع: {journal.referenceId}</p>}
+                    </div>
+                    <div className="text-left">
+                      <p className="text-xs text-slate-500">سند #{journal.id} · {journal.status}</p>
+                      {journal.postedAt && <p className="text-xs text-slate-500">{new Date(journal.postedAt).toLocaleString('fa-IR')}</p>}
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[560px] text-right text-xs">
+                      <thead className="border-b border-slate-100 text-slate-500">
+                        <tr>
+                          <th className="py-2 pl-3">حساب</th>
+                          <th className="py-2 pl-3">فروشنده</th>
+                          <th className="py-2 pl-3">بدهکار</th>
+                          <th className="py-2">بستانکار</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 font-mono-num">
+                        {journal.lines.map((line, index) => (
+                          <tr key={`${journal.id}:${index}`}>
+                            <td className="py-2 pl-3 font-sans">{line.accountCode} · {line.accountName}</td>
+                            <td className="py-2 pl-3">{line.sellerId ? `#${line.sellerId}` : '—'}</td>
+                            <td className="py-2 pl-3">{formatFinancialMinor(line.debitMinor, journal.currencyCode)}</td>
+                            <td className="py-2">{formatFinancialMinor(line.creditMinor, journal.currencyCode)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {session?.permissions.includes('admin:ledger_post') && (
+                    <div className="border-t border-slate-100 pt-3">
+                      {reversalJournalId === journal.id ? (
+                        <div className="flex flex-wrap gap-2">
+                          <input value={reversalReason} onChange={(e) => setReversalReason(e.target.value)} placeholder="علت سند معکوس" className="min-w-[220px] flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                          <button type="button" onClick={() => reverseJournal(journal.id)} className="rounded-lg bg-slate-900 px-3 py-2 text-xs text-white">ثبت سند معکوس</button>
+                          <button type="button" onClick={() => { setReversalJournalId(null); setReversalReason(''); }} className="rounded-lg border border-slate-300 px-3 py-2 text-xs">انصراف</button>
+                        </div>
+                      ) : (
+                        <button type="button" onClick={() => setReversalJournalId(journal.id)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-700">ایجاد سند معکوس</button>
+                      )}
+                    </div>
+                  )}
+                </article>
+              ))}
+              {accountingJournals.length === 0 && <p className="text-xs text-slate-500">سند حسابداری قطعی ثبت نشده است.</p>}
             </div>
           </section>
           <section className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-6 text-amber-800">
