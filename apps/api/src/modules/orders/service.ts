@@ -163,6 +163,11 @@ export async function createOrderFromCart(
     if (orderCurrencyCode !== 'USD') {
       throw new AppError(409, 'IRR_CHECKOUT_DISABLED', 'ثبت سفارش جدید با قیمت ریالی غیرفعال است؛ قیمت‌گذاری فعلی بازار فقط USD است.');
     }
+    throw new AppError(
+      503,
+      'USDT_ESCROW_CHECKOUT_NOT_ENABLED',
+      'قیمت‌گذاری USD فعال است، اما پرداخت USDT از مسیر قرارداد امانی هنوز عملیاتی نشده؛ تا فعال‌شدن و تأیید پرداخت امن، ثبت سفارش جدید موقتاً متوقف است.',
+    );
 
     const lineCalculations = cart.map((row) => {
       const commissionBps = row.seller?.commissionBps ?? appConfig.defaultCommissionBps;
