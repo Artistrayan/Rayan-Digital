@@ -230,7 +230,7 @@ describe('Rayan Digital Market PostgreSQL Concurrency, Lifecycle & Hardening Tes
     expect(keyReleased.orderItemId).toBeNull();
   });
 
-  it('prevents double-spend payouts and serializes refund vs payout races safely', async () => {
+  it('blocks legacy fiat payouts and serializes concurrent refund approvals safely', async () => {
     expect(sellerId).not.toBeNull();
     expect(sellerUserId).not.toBeNull();
     expect(buyer1Id).not.toBeNull();
@@ -265,10 +265,16 @@ describe('Rayan Digital Market PostgreSQL Concurrency, Lifecycle & Hardening Tes
 
     const fulfilled = payoutAttempts.filter((r) => r.status === 'fulfilled');
     const rejected = payoutAttempts.filter((r) => r.status === 'rejected');
-    expect(fulfilled.length).toBe(1);
-    expect(rejected.length).toBe(1);
+    expect(fulfilled).toHaveLength(0);
+    expect(rejected).toHaveLength(2);
+    for (const result of rejected) {
+      if (result.status === 'rejected') {
+        expect(result.reason.code).toBe('USDT_PAYOUT_RAIL_NOT_CONFIGURED');
+      }
+    }
 
-    // Remaining balance is 300,000 IRR. Now test partial refund approval serialization.
+    // Legacy IRR payout requests are blocked. Continue by testing independent
+    // partial-refund approval serialization against the immutable seller ledger.
     const [paidOrder] = await db
       .insert(orders)
       .values({
