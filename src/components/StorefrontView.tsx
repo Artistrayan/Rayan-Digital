@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Search, ShoppingBag, Store, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Search, ShoppingBag, Star, Store, X } from 'lucide-react';
 import {
   DELIVERY_TYPE_LABELS_FA,
   PRODUCT_TYPE_LABELS_FA,
@@ -68,6 +68,8 @@ interface PublicSellerShopResponse {
     description: string;
     kycStatus: string;
     createdAt: string;
+    ratingCount: number;
+    averageRating: number;
   };
   products: Array<{
     id: number;
@@ -762,6 +764,15 @@ export function StorefrontView({
               </button>
             </div>
             <p className="text-xs leading-relaxed text-slate-700">{activeSeller.shop.description}</p>
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+              <span className="font-mono-num text-sm font-bold text-slate-900">
+                {activeSeller.shop.ratingCount > 0 ? activeSeller.shop.averageRating.toFixed(2) : '—'} / 5
+              </span>
+              <span className="text-xs text-slate-500">
+                {activeSeller.shop.ratingCount.toLocaleString('fa-IR')} ارزیابی تأییدشده خریداران
+              </span>
+            </div>
             <div className="space-y-2">
               <h4 className="text-xs font-bold text-slate-900">
                 محصولات تأییدشده ({activeSeller.products.length})
