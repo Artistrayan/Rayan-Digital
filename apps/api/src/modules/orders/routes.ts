@@ -45,6 +45,8 @@ cartRouter.get('/', requireAuth, async (req: ApiRequest, res, next) => {
         title: products.title,
         slug: products.slug,
         priceIrr: products.priceIrr,
+        priceCurrencyCode: products.priceCurrencyCode,
+        priceAmountMinor: products.priceAmountMinor,
         productType: products.productType,
         deliveryType: products.deliveryType,
         status: products.status,
@@ -53,8 +55,12 @@ cartRouter.get('/', requireAuth, async (req: ApiRequest, res, next) => {
       .innerJoin(products, eq(cartItems.productId, products.id))
       .where(eq(cartItems.userId, req.auth!.user.id));
 
-    const totalIrr = rows.reduce((sum, r) => sum + r.priceIrr * r.quantity, 0);
-    sendSuccess(res, { items: rows, totalIrr });
+    const totalByCurrency = rows.reduce((totals, row) => {
+      const code = row.priceCurrencyCode as 'IRR' | 'USD';
+      totals[code] = (totals[code] || 0) + row.priceAmountMinor * row.quantity;
+      return totals;
+    }, {} as Record<'IRR' | 'USD', number>);
+    sendSuccess(res, { items: rows, totalByCurrency, hasMixedCurrency: Object.keys(totalByCurrency).length > 1 });
   } catch (err) {
     next(err);
   }
