@@ -711,6 +711,46 @@ export const sellerCurrencyLedgerEntries = pgTable('seller_currency_ledger_entri
   index('seller_currency_ledger_balance_idx').on(table.sellerId, table.currencyCode, table.createdAt, table.id),
 ]);
 
+export const sellerFinancialBooks = pgTable('seller_financial_books', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedByDefaultAsIdentity(),
+  sellerId: integer('seller_id').notNull().references(() => sellers.id, { onDelete: 'restrict' }),
+  currencyCode: text('currency_code').notNull().references(() => accountingCurrencies.code, { onDelete: 'restrict' }),
+  totalInMinor: numeric('total_in_minor', { precision: 38, scale: 0 }).notNull().default('0'),
+  totalOutMinor: numeric('total_out_minor', { precision: 38, scale: 0 }).notNull().default('0'),
+  pendingSettlementMinor: numeric('pending_settlement_minor', { precision: 38, scale: 0 }).notNull().default('0'),
+  settledIncomeMinor: numeric('settled_income_minor', { precision: 38, scale: 0 }).notNull().default('0'),
+  bookBalanceMinor: numeric('book_balance_minor', { precision: 38, scale: 0 }).notNull().default('0'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex('seller_financial_books_seller_currency_uidx').on(table.sellerId, table.currencyCode),
+]);
+
+export const sellerFinancialLedgerEntries = pgTable('seller_financial_ledger_entries', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedByDefaultAsIdentity(),
+  bookId: bigint('book_id', { mode: 'number' }).notNull().references(() => sellerFinancialBooks.id, { onDelete: 'restrict' }),
+  sellerId: integer('seller_id').notNull().references(() => sellers.id, { onDelete: 'restrict' }),
+  currencyCode: text('currency_code').notNull().references(() => accountingCurrencies.code, { onDelete: 'restrict' }),
+  journalId: bigint('journal_id', { mode: 'number' }).notNull().references(() => accountingJournals.id, { onDelete: 'restrict' }),
+  entryType: text('entry_type').notNull(),
+  direction: text('direction').notNull(),
+  amountMinor: numeric('amount_minor', { precision: 38, scale: 0 }).notNull(),
+  pendingDeltaMinor: numeric('pending_delta_minor', { precision: 38, scale: 0 }).notNull().default('0'),
+  settledDeltaMinor: numeric('settled_delta_minor', { precision: 38, scale: 0 }).notNull().default('0'),
+  orderId: integer('order_id').references(() => orders.id, { onDelete: 'restrict' }),
+  orderItemId: integer('order_item_id').references(() => orderItems.id, { onDelete: 'restrict' }),
+  payoutRequestId: integer('payout_request_id').references(() => payoutRequests.id, { onDelete: 'restrict' }),
+  reversalOf: bigint('reversal_of', { mode: 'number' }),
+  idempotencyKey: text('idempotency_key').notNull().unique(),
+  description: text('description').notNull(),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('seller_financial_ledger_book_idx').on(table.bookId, table.createdAt, table.id),
+  index('seller_financial_ledger_seller_currency_idx').on(table.sellerId, table.currencyCode, table.createdAt),
+  index('seller_financial_ledger_journal_idx').on(table.journalId),
+]);
+
 export const accountingCurrencies = pgTable('accounting_currencies', {
   code: text('code').primaryKey(),
   name: text('name').notNull(),
