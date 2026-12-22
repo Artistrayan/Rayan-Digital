@@ -327,6 +327,7 @@ paymentsRouter.get('/provider-status', (_req, res) => {
   const adapter = getPaymentProviderAdapter();
   sendSuccess(res, {
     provider: adapter.providerName,
+    configured: adapter.isConfigured(),
     providerConfigured: adapter.isConfigured(),
     checkoutEnabled: false,
     disabledReason: 'IRR_CHECKOUT_DISABLED_USDT_ESCROW_NOT_CONFIGURED',
