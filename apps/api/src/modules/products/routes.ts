@@ -105,6 +105,8 @@ productsRouter.get('/mine', requireAuth, async (req: ApiRequest, res, next) => {
         productType: products.productType,
         deliveryType: products.deliveryType,
         priceIrr: products.priceIrr,
+        priceCurrencyCode: products.priceCurrencyCode,
+        priceAmountMinor: products.priceAmountMinor,
         status: products.status,
         salesCount: products.salesCount,
         reviewNote: products.reviewNote,
@@ -240,6 +242,9 @@ productsRouter.get('/:slug', authenticateOptional, async (req: ApiRequest, res, 
         deliveryType: products.deliveryType,
         priceIrr: products.priceIrr,
         compareAtPriceIrr: products.compareAtPriceIrr,
+        priceCurrencyCode: products.priceCurrencyCode,
+        priceAmountMinor: products.priceAmountMinor,
+        compareAtPriceAmountMinor: products.compareAtPriceAmountMinor,
         status: products.status,
         attributes: products.attributes,
         manualInstructions: products.manualInstructions,
@@ -359,9 +364,11 @@ productsRouter.patch('/:id', requireAuth, async (req: ApiRequest, res, next) => 
     }
 
     const parsed = updateProductSchema.parse(req.body);
-    const effectivePrice = parsed.priceIrr ?? existing.priceIrr;
+    const effectivePrice = parsed.priceAmountMinor ?? existing.priceAmountMinor;
     const effectiveCompareAt =
-      parsed.compareAtPriceIrr !== undefined ? parsed.compareAtPriceIrr : existing.compareAtPriceIrr;
+      parsed.compareAtPriceAmountMinor !== undefined
+        ? parsed.compareAtPriceAmountMinor
+        : existing.compareAtPriceAmountMinor;
     if (effectiveCompareAt !== null && effectiveCompareAt !== undefined && effectiveCompareAt <= effectivePrice) {
       throw new AppError(400, 'INVALID_COMPARE_AT_PRICE', 'قیمت قبل از تخفیف باید بیشتر از قیمت فروش باشد.');
     }
@@ -386,8 +393,9 @@ productsRouter.patch('/:id', requireAuth, async (req: ApiRequest, res, next) => 
         ...(parsed.title !== undefined ? { title: parsed.title } : {}),
         ...(parsed.summary !== undefined ? { summary: parsed.summary } : {}),
         ...(parsed.description !== undefined ? { description: parsed.description } : {}),
-        ...(parsed.priceIrr !== undefined ? { priceIrr: parsed.priceIrr } : {}),
-        ...(parsed.compareAtPriceIrr !== undefined ? { compareAtPriceIrr: parsed.compareAtPriceIrr } : {}),
+        ...(parsed.priceAmountMinor !== undefined ? { priceIrr: parsed.priceAmountMinor, priceAmountMinor: parsed.priceAmountMinor } : {}),
+        ...(parsed.priceCurrencyCode !== undefined ? { priceCurrencyCode: parsed.priceCurrencyCode } : {}),
+        ...(parsed.compareAtPriceAmountMinor !== undefined ? { compareAtPriceIrr: parsed.compareAtPriceAmountMinor, compareAtPriceAmountMinor: parsed.compareAtPriceAmountMinor } : {}),
         ...(parsed.categoryId !== undefined ? { categoryId: parsed.categoryId } : {}),
         ...(parsed.productType !== undefined ? { productType: parsed.productType } : {}),
         ...(parsed.deliveryType !== undefined ? { deliveryType: parsed.deliveryType } : {}),
