@@ -69,11 +69,7 @@ export const sellerApplySchema = z.object({
     .string()
     .trim()
     .regex(/^\d{10}$/, 'کد ملی باید ۱۰ رقم باشد'),
-  shebaNumber: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .regex(/^IR\d{24}$/, 'شماره شبا باید با IR و ۲۴ رقم باشد'),
+  shebaNumber: z.string().trim().toUpperCase().regex(/^IR\d{24}$/, 'شماره شبا باید با IR و ۲۴ رقم باشد').optional(),
   supportPhone: z
     .string()
     .trim()
