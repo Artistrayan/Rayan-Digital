@@ -28,7 +28,7 @@ function positiveMinor(value: string, field: string): bigint {
   return BigInt(value);
 }
 
-function assertBalanced(lines: JournalLineInput[]): void {
+export function assertBalancedJournalLines(lines: JournalLineInput[]): void {
   if (lines.length < 2) {
     throw new AppError(400, 'INVALID_JOURNAL_LINES', 'سند حسابداری باید حداقل دو ردیف داشته باشد.');
   }
@@ -66,7 +66,7 @@ async function postJournal(
     lines: JournalLineInput[];
   },
 ): Promise<{ id: number; created: boolean }> {
-  assertBalanced(input.lines);
+  assertBalancedJournalLines(input.lines);
   const existing = await tx.execute(sql`
     SELECT id, currency_code, reference_type, reference_id, description
     FROM accounting_journals WHERE idempotency_key = ${input.idempotencyKey}
