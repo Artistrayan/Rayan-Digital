@@ -146,52 +146,37 @@ export const createCategoryAttributeSchema = z.object({
 export const createProductSchema = z.object({
   categoryId: z.number().int().positive(),
   title: z.string().trim().min(3, 'عنوان محصول حداقل ۳ کاراکتر باشد').max(180),
-  slug: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .regex(/^[a-z0-9-]+$/, 'اسلاگ باید انگلیسی باشد')
-    .min(3)
-    .max(180),
+  slug: z.string().trim().toLowerCase().regex(/^[a-z0-9-]+$/, 'اسلاگ باید انگلیسی باشد').min(3).max(180),
   summary: z.string().trim().min(10).max(400),
   description: z.string().trim().min(20).max(10000),
   productType: z.enum(PRODUCT_TYPES),
   deliveryType: z.enum(DELIVERY_TYPES),
-  priceIrr: z.number().int().min(1, 'Minimum price is $0.01').max(2_000_000_000),
-  compareAtPriceIrr: z.number().int().positive().nullable().optional(),
+  priceCurrencyCode: z.enum(['IRR', 'USD']).default('IRR'),
+  priceAmountMinor: z.number().int().safe().min(1).max(9_000_000_000_000_000),
+  compareAtPriceAmountMinor: z.number().int().safe().positive().nullable().optional(),
   isPlatformOwned: z.boolean().optional(),
   attributes: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string())])).default({}),
   autoPayloadTemplate: z.string().trim().max(4000).optional(),
   manualInstructions: z.string().trim().max(2000).optional(),
   submitForReview: z.boolean().default(true),
 }).refine(
-  (data) =>
-    data.compareAtPriceIrr === undefined ||
-    data.compareAtPriceIrr === null ||
-    data.compareAtPriceIrr > data.priceIrr,
-  {
-    message: 'قیمت قبل از تخفیف باید بیشتر از قیمت فروش باشد.',
-    path: ['compareAtPriceIrr'],
-  },
+  (data) => data.compareAtPriceAmountMinor === undefined
+    || data.compareAtPriceAmountMinor === null
+    || data.compareAtPriceAmountMinor > data.priceAmountMinor,
+  { message: 'قیمت قبل از تخفیف باید بیشتر از قیمت فروش باشد.', path: ['compareAtPriceAmountMinor'] },
 );
 
 export const updateProductSchema = z.object({
   categoryId: z.number().int().positive().optional(),
-  title: z.string().trim().min(3, 'عنوان محصول حداقل ۳ کاراکتر باشد').max(180).optional(),
-  slug: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .regex(/^[a-z0-9-]+$/, 'اسلاگ باید انگلیسی باشد')
-    .min(3)
-    .max(180)
-    .optional(),
+  title: z.string().trim().min(3).max(180).optional(),
+  slug: z.string().trim().toLowerCase().regex(/^[a-z0-9-]+$/).min(3).max(180).optional(),
   summary: z.string().trim().min(10).max(400).optional(),
   description: z.string().trim().min(20).max(10000).optional(),
   productType: z.enum(PRODUCT_TYPES).optional(),
   deliveryType: z.enum(DELIVERY_TYPES).optional(),
-  priceIrr: z.number().int().min(1).max(2_000_000_000).optional(),
-  compareAtPriceIrr: z.number().int().positive().nullable().optional(),
+  priceCurrencyCode: z.enum(['IRR', 'USD']).optional(),
+  priceAmountMinor: z.number().int().safe().min(1).max(9_000_000_000_000_000).optional(),
+  compareAtPriceAmountMinor: z.number().int().safe().positive().nullable().optional(),
   attributes: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string())])).optional(),
   autoPayloadTemplate: z.string().trim().max(4000).optional(),
   manualInstructions: z.string().trim().max(2000).optional(),
