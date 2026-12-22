@@ -88,7 +88,7 @@ describe('Rayan Digital Market PostgreSQL Concurrency, Lifecycle & Hardening Tes
     await pool.end();
   });
 
-  it('enforces single-winner license key reservation under parallel order creation', async () => {
+  it('blocks concurrent USD checkout until verified USDT escrow is configured', async () => {
     const [b1Res, b2Res, sRes] = await Promise.all([
       request(app).post('/api/v1/auth/register').send({
         email: `conc.b1.${runId}@example.com`,
@@ -125,8 +125,12 @@ describe('Rayan Digital Market PostgreSQL Concurrency, Lifecycle & Hardening Tes
         shopName: `فروشگاه هم‌زمانی ${runId}`,
         shopSlug: `conc-shop-${runId}`,
         description: 'فروشگاه آزمایشی هم‌زمانی در دیتابیس واقعی',
-        nationalId: '0011223344',
-        shebaNumber: 'IR820540102680020817909002',
+        nationalId: String(runId % 10_000_000_000).padStart(10, '0'),
+        shebaNumber: (() => {
+          const bban = String(runId + 1).padStart(22, '0').slice(-22);
+          const checkDigits = 98 - Number(BigInt(`${bban}182700`) % 97n);
+          return `IR${String(checkDigits).padStart(2, '0')}${bban}`;
+        })(),
         supportPhone: '09120001122',
         status: 'approved',
         kycStatus: 'verified',
@@ -158,6 +162,8 @@ describe('Rayan Digital Market PostgreSQL Concurrency, Lifecycle & Hardening Tes
         productType: 'license',
         deliveryType: 'auto_license_key',
         priceIrr: 1_000_000,
+        priceCurrencyCode: 'USD',
+        priceAmountMinor: 10_000,
         status: 'approved',
       })
       .returning();
@@ -187,53 +193,35 @@ describe('Rayan Digital Market PostgreSQL Concurrency, Lifecycle & Hardening Tes
     expect(cart1.status).toBe(201);
     expect(cart2.status).toBe(201);
 
+    const orderKeys = [`conc_ord_1_${runId}`, `conc_ord_2_${runId}`];
     const [o1, o2] = await Promise.all([
       request(app)
         .post('/api/v1/orders')
         .set('Authorization', `Bearer ${token1}`)
-        .send({ idempotencyKey: `conc_ord_1_${runId}` }),
+        .send({ idempotencyKey: orderKeys[0] }),
       request(app)
         .post('/api/v1/orders')
         .set('Authorization', `Bearer ${token2}`)
-        .send({ idempotencyKey: `conc_ord_2_${runId}` }),
+        .send({ idempotencyKey: orderKeys[1] }),
     ]);
 
-    const statuses = [o1.status, o2.status].sort((a, b) => a - b);
-    expect(statuses).toEqual([201, 409]);
+    // Both buyers must be blocked before any order or inventory reservation is
+    // created while the real USDT escrow provider is not configured.
+    expect(o1.status).toBe(503);
+    expect(o2.status).toBe(503);
+    expect(o1.body.error.code).toBe('USDT_ESCROW_CHECKOUT_NOT_ENABLED');
+    expect(o2.body.error.code).toBe('USDT_ESCROW_CHECKOUT_NOT_ENABLED');
 
-    const winner = o1.status === 201 ? o1 : o2;
-    const loser = o1.status === 201 ? o2 : o1;
-    expect(loser.body.error.code).toBe('OUT_OF_LICENSE_STOCK');
+    const persistedOrders = await db.select({ id: orders.id })
+      .from(orders)
+      .where(inArray(orders.idempotencyKey, orderKeys));
+    expect(persistedOrders).toHaveLength(0);
 
-    const winnerOrderId: number = winner.body.data.order.id;
-    createdOrderIds.push(winnerOrderId);
+    const [keyAfter] = await db.select().from(licenseKeys)
+      .where(eq(licenseKeys.id, key1Id!)).limit(1);
+    expect(keyAfter.status).toBe('available');
+    expect(keyAfter.orderItemId).toBeNull();
 
-    const [keyAfter] = await db.select().from(licenseKeys).where(eq(licenseKeys.id, key1Id!)).limit(1);
-    expect(keyAfter.status).toBe('reserved');
-
-    // Expire guard: pending_gateway orders MUST NOT be expired
-    const past = new Date(Date.now() - 120_000);
-    await db
-      .update(orders)
-      .set({ paymentStatus: 'pending_gateway', expiresAt: past })
-      .where(eq(orders.id, winnerOrderId));
-
-    const skipCheck = await expireStaleUnpaidOrders();
-    expect(skipCheck.expiredOrderIds).not.toContain(winnerOrderId);
-
-    // Once unpaid and past expiresAt, job cancels it and releases the key
-    await db
-      .update(orders)
-      .set({ paymentStatus: 'unpaid', expiresAt: past })
-      .where(eq(orders.id, winnerOrderId));
-
-    const expiryRes = await expireStaleUnpaidOrders();
-    expect(expiryRes.expiredOrderIds).toContain(winnerOrderId);
-    expect(expiryRes.releasedLicenseKeysCount).toBeGreaterThanOrEqual(1);
-
-    const [keyReleased] = await db.select().from(licenseKeys).where(eq(licenseKeys.id, key1Id!)).limit(1);
-    expect(keyReleased.status).toBe('available');
-    expect(keyReleased.orderItemId).toBeNull();
   });
 
   it('blocks legacy fiat payouts and serializes concurrent refund approvals safely', async () => {
