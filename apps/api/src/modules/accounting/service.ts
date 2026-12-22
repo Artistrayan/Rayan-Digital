@@ -450,6 +450,17 @@ export async function reverseAccountingJournal(
   });
   if (!posted.created) return posted.id;
 
+  // Lock all affected seller books in deterministic seller-ID order before
+  // applying movements; concurrent reversals then cannot deadlock on book order.
+  const affectedSellerIds = [...new Set(sourceLedger.map((entry) => Number(entry.seller_id)))].sort((a, b) => a - b);
+  for (const sellerId of affectedSellerIds) {
+    await tx.execute(sql`
+      SELECT id FROM seller_financial_books
+      WHERE seller_id = ${sellerId} AND currency_code = ${String(source.currency_code)}
+      FOR UPDATE
+    `);
+  }
+
   // Positive pending reversals are applied first so the book never temporarily
   // crosses below zero while reversing a multi-line sale.
   const sortedLedger = [...sourceLedger].sort((a, b) => {
