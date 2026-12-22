@@ -76,11 +76,13 @@ function formatOrderAmount(minor: number, currency: 'IRR' | 'USD'): string {
 
 function formatBookAmount(minor: string, currency: 'USD' | 'USDT'): string {
   const digits = currency === 'USD' ? 2 : 6;
-  const amount = BigInt(minor || '0');
+  const rawAmount = BigInt(minor || '0');
+  const negative = rawAmount < 0n;
+  const amount = negative ? -rawAmount : rawAmount;
   const scale = 10n ** BigInt(digits);
   const whole = (amount / scale).toLocaleString('en-US');
   const fraction = (amount % scale).toString().padStart(digits, '0');
-  return `${whole}.${fraction} ${currency}`;
+  return `${negative ? '-' : ''}${whole}.${fraction} ${currency}`;
 }
 
 interface ProductInventoryDto {
