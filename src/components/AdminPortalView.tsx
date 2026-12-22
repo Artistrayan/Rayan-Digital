@@ -87,6 +87,7 @@ interface CompanyFinancialSummaryRow {
   currencyCode: 'USD' | 'USDT';
   companyRevenueMinor: string;
   sellerNetPayableMinor: string;
+  sellerReceivableMinor: string;
   customerFundsHeldMinor: string;
 }
 
@@ -882,7 +883,8 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
                   <tr>
                     <th className="py-2 pl-3">ارز</th>
                     <th className="py-2 pl-3">درآمد متعلق به شرکت</th>
-                    <th className="py-2 pl-3">مانده پرداختنی فروشندگان</th>
+                    <th className="py-2 pl-3">پرداختنی فروشندگان</th>
+                    <th className="py-2 pl-3">مطالبات از فروشندگان</th>
                     <th className="py-2">وجوه امانی مشتریان</th>
                   </tr>
                 </thead>
@@ -892,6 +894,7 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
                       <td className="py-2 pl-3 font-semibold">{row.currencyCode}</td>
                       <td className="py-2 pl-3 font-bold">{formatFinancialMinor(row.companyRevenueMinor, row.currencyCode)}</td>
                       <td className="py-2 pl-3">{formatFinancialMinor(row.sellerNetPayableMinor, row.currencyCode)}</td>
+                      <td className="py-2 pl-3">{formatFinancialMinor(row.sellerReceivableMinor, row.currencyCode)}</td>
                       <td className="py-2">{formatFinancialMinor(row.customerFundsHeldMinor, row.currencyCode)}</td>
                     </tr>
                   ))}
