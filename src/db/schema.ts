@@ -740,7 +740,7 @@ export const sellerFinancialLedgerEntries = pgTable('seller_financial_ledger_ent
   orderId: integer('order_id').references(() => orders.id, { onDelete: 'restrict' }),
   orderItemId: integer('order_item_id').references(() => orderItems.id, { onDelete: 'restrict' }),
   payoutRequestId: integer('payout_request_id').references(() => payoutRequests.id, { onDelete: 'restrict' }),
-  reversalOf: bigint('reversal_of', { mode: 'number' }),
+  reversalOf: bigint('reversal_of', { mode: 'number' }).references((): AnyPgColumn => sellerFinancialLedgerEntries.id, { onDelete: 'restrict' }),
   idempotencyKey: text('idempotency_key').notNull().unique(),
   description: text('description').notNull(),
   metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
