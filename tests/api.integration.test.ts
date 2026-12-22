@@ -18,6 +18,8 @@ let secondaryUserId: number | null = null;
 let sessionToken = '';
 let testInventoryProductId: number | null = null;
 let originalInventoryDeliveryType: string | null = null;
+let originalPriceCurrencyCode: string | null = null;
+let originalPriceAmountMinor: number | null = null;
 let testLicenseKeyId: number | null = null;
 let testCategoryProductId: number | null = null;
 let originalProductCategoryId: number | null = null;
@@ -32,7 +34,11 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
     }
     if (testInventoryProductId && originalInventoryDeliveryType) {
       await db.update(products)
-        .set({ deliveryType: originalInventoryDeliveryType })
+        .set({
+          deliveryType: originalInventoryDeliveryType,
+          ...(originalPriceCurrencyCode ? { priceCurrencyCode: originalPriceCurrencyCode } : {}),
+          ...(originalPriceAmountMinor !== null ? { priceAmountMinor: originalPriceAmountMinor } : {}),
+        })
         .where(eq(products.id, testInventoryProductId));
     }
     if (testCategoryProductId && originalProductCategoryId) {
@@ -136,8 +142,12 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
         shopName: 'فروشگاه تست رایان',
         shopSlug: testShopSlug,
         description: 'فروشگاه تست یکپارچه برای محصولات دیجیتال و نرم‌افزار',
-        nationalId: '0012345678',
-        shebaNumber: 'IR820540102680020817909002',
+        nationalId: String(runId % 10_000_000_000).padStart(10, '0'),
+        shebaNumber: (() => {
+          const bban = String(runId).padStart(22, '0').slice(-22);
+          const checkDigits = 98 - Number(BigInt(`${bban}182700`) % 97n);
+          return `IR${String(checkDigits).padStart(2, '0')}${bban}`;
+        })(),
         supportPhone: '09123456789',
       });
 
@@ -189,13 +199,17 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
     });
     expect(nestedCategoryResults.items.some((item) => item.id === sampleProduct.id)).toBe(true);
 
-    // Exercise real inventory reservation against PostgreSQL using an isolated
-    // license row attached to the seeded product, then restore the catalog row.
+    // Checkout remains intentionally unavailable until a verified USDT/TRC20
+    // escrow rail is configured. A cart may be prepared, but no order, payment
+    // claim, review eligibility, or license reservation may be fabricated.
     testInventoryProductId = sampleProduct.id;
     originalInventoryDeliveryType = sampleProduct.deliveryType;
+    originalPriceCurrencyCode = sampleProduct.priceCurrencyCode;
+    originalPriceAmountMinor = sampleProduct.priceAmountMinor;
     await db.update(products)
-      .set({ deliveryType: 'auto_license_key' })
+      .set({ deliveryType: 'auto_license_key', priceCurrencyCode: 'USD', priceAmountMinor: 10_000 })
       .where(eq(products.id, sampleProduct.id));
+
     const [testKey] = await db.insert(licenseKeys).values({
       productId: sampleProduct.id,
       keyCiphertext: 'integration-test-ciphertext',
@@ -210,132 +224,28 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
       .send({ productId: sampleProduct.id, quantity: 1 });
     expect(cartRes.status).toBe(201);
 
+    const orderKey = `test_ord_${runId}`;
     const orderRes = await request(app)
       .post('/api/v1/orders')
       .set('Authorization', `Bearer ${sessionToken}`)
-      .send({ idempotencyKey: `test_ord_${runId}`, buyerNotes: 'Integration test order' });
+      .send({ idempotencyKey: orderKey, buyerNotes: 'Integration test order' });
 
-    expect(orderRes.status).toBe(201);
-    expect(orderRes.body.data.order.totalIrr).toBe(sampleProduct.priceIrr);
+    expect(orderRes.status).toBe(503);
+    expect(orderRes.body.error.code).toBe('USDT_ESCROW_CHECKOUT_NOT_ENABLED');
+    const [orphanOrder] = await db.select().from(orders)
+      .where(eq(orders.idempotencyKey, orderKey)).limit(1);
+    expect(orphanOrder).toBeUndefined();
 
-    const orderId = orderRes.body.data.order.id;
+    const [unreservedKey] = await db.select().from(licenseKeys)
+      .where(eq(licenseKeys.id, testLicenseKeyId!)).limit(1);
+    expect(unreservedKey.status).toBe('available');
+    expect(unreservedKey.orderItemId).toBeNull();
 
-    const reviewOrderItemId = orderRes.body.data.items[0].id;
     const unpaidReviewAttempt = await request(app)
       .post(`/api/v1/products/${sampleProduct.slug}/reviews`)
       .set('Authorization', `Bearer ${sessionToken}`)
-      .send({ rating: 5, body: 'این نظر قبل از پرداخت تأییدشده نباید پذیرفته شود.' });
+      .send({ rating: 5, body: 'این نظر بدون سفارش پرداخت‌شده نباید پذیرفته شود.' });
     expect(unpaidReviewAttempt.status).toBe(403);
-    await db.update(orders).set({ paymentStatus: 'verified', status: 'completed' }).where(eq(orders.id, orderId));
-    await db.update(orderItems).set({ deliveryStatus: 'buyer_confirmed' }).where(eq(orderItems.id, reviewOrderItemId));
-    const reviewRes = await request(app)
-      .post(`/api/v1/products/${sampleProduct.slug}/reviews`)
-      .set('Authorization', `Bearer ${sessionToken}`)
-      .send({ rating: 5, title: 'خرید موفق', body: 'محصول مطابق توضیحات بود و تحویل آن بدون مشکل انجام شد.' });
-    expect(reviewRes.status).toBe(201);
-    expect(reviewRes.body.data.review.status).toBe('pending');
-    testReviewId = reviewRes.body.data.review.id;
-    const duplicateReview = await request(app)
-      .post(`/api/v1/products/${sampleProduct.slug}/reviews`)
-      .set('Authorization', `Bearer ${sessionToken}`)
-      .send({ rating: 4, body: 'این نظر تکراری نباید ثبت شود زیرا هر آیتم فقط یک نظر دارد.' });
-    expect(duplicateReview.status).toBe(409);
-    await db.update(orders).set({ paymentStatus: 'unpaid', status: 'pending_payment' }).where(eq(orders.id, orderId));
-    await db.update(orderItems).set({ deliveryStatus: 'pending' }).where(eq(orderItems.id, reviewOrderItemId));
 
-    const [reservedKey] = await db.select().from(licenseKeys)
-      .where(eq(licenseKeys.id, testLicenseKeyId!)).limit(1);
-    expect(reservedKey.status).toBe('reserved');
-    expect(reservedKey.orderItemId).toBe(orderRes.body.data.items[0].id);
-
-    // An idempotency key must never disclose another buyer's order snapshot.
-    const secondRegRes = await request(app).post('/api/v1/auth/register').send({
-      email: `vitest.second.${runId}@example.com`,
-      password: 'TestPassword#2026',
-      fullName: 'کاربر دوم تست',
-    });
-    expect(secondRegRes.status).toBe(201);
-    secondaryUserId = secondRegRes.body.data.user.id;
-
-    if (secondaryUserId === null || createdUserId === null || testReviewId === null) {
-      throw new Error('Review moderation test prerequisites were not initialized.');
-    }
-    await assignRoleToUser(secondaryUserId, 'super_admin', createdUserId);
-    const moderationRes = await request(app)
-      .patch(`/api/v1/admin/reviews/${testReviewId}`)
-      .set('Authorization', `Bearer ${secondRegRes.body.data.sessionToken}`)
-      .send({ status: 'approved', moderationNote: 'تست تأیید مدیر' });
-    expect(moderationRes.status).toBe(200);
-    expect(moderationRes.body.data.review.status).toBe('approved');
-    const publicReviews = await request(app).get(`/api/v1/products/${sampleProduct.slug}/reviews`);
-    expect(publicReviews.status).toBe(200);
-    expect(publicReviews.body.data.reviews.some((review: { id: number }) => review.id === testReviewId)).toBe(true);
-
-    const crossAccountReplay = await request(app)
-      .post('/api/v1/orders')
-      .set('Authorization', `Bearer ${secondRegRes.body.data.sessionToken}`)
-      .send({ idempotencyKey: `test_ord_${runId}` });
-    expect(crossAccountReplay.status).toBe(409);
-    expect(crossAccountReplay.body.error.code).toBe('IDEMPOTENCY_KEY_CONFLICT');
-
-    // A second buyer cannot create another order from the single reserved key.
-    const competingCart = await request(app)
-      .post('/api/v1/cart')
-      .set('Authorization', `Bearer ${secondRegRes.body.data.sessionToken}`)
-      .send({ productId: sampleProduct.id, quantity: 1 });
-    expect(competingCart.status).toBe(201);
-
-    const competingOrder = await request(app)
-      .post('/api/v1/orders')
-      .set('Authorization', `Bearer ${secondRegRes.body.data.sessionToken}`)
-      .send({ idempotencyKey: `test_ord_competing_${runId}` });
-    expect(competingOrder.status).toBe(409);
-    expect(competingOrder.body.error.code).toBe('OUT_OF_LICENSE_STOCK');
-
-    // Verify unconfigured Iranian payment gateway honestly returns 503 instead of faking payment
-    const payRes = await request(app)
-      .post('/api/v1/payments/initiate')
-      .set('Authorization', `Bearer ${sessionToken}`)
-      .send({ orderId, idempotencyKey: `test_pay_${runId}` });
-
-    expect([503, 502]).toContain(payRes.status);
-
-    // An active gateway session must not be cancelled while a payment callback
-    // could still settle the order.
-    await db
-      .update(orders)
-      .set({ paymentStatus: 'pending_gateway' })
-      .where(eq(orders.id, orderId));
-
-    const blockedCancel = await request(app)
-      .post(`/api/v1/orders/${orderId}/cancel`)
-      .set('Authorization', `Bearer ${sessionToken}`)
-      .send();
-    expect(blockedCancel.status).toBe(409);
-    expect(blockedCancel.body.error.code).toBe('ORDER_CANNOT_CANCEL');
-
-    await db
-      .update(orders)
-      .set({ paymentStatus: 'unpaid' })
-      .where(eq(orders.id, orderId));
-
-    const cancelRes = await request(app)
-      .post(`/api/v1/orders/${orderId}/cancel`)
-      .set('Authorization', `Bearer ${sessionToken}`)
-      .send();
-    expect(cancelRes.status).toBe(200);
-    expect(cancelRes.body.data.order.status).toBe('cancelled');
-
-    const [releasedKey] = await db.select().from(licenseKeys)
-      .where(eq(licenseKeys.id, testLicenseKeyId!)).limit(1);
-    expect(releasedKey.status).toBe('available');
-    expect(releasedKey.orderItemId).toBeNull();
-
-    const payCancelledOrder = await request(app)
-      .post('/api/v1/payments/initiate')
-      .set('Authorization', `Bearer ${sessionToken}`)
-      .send({ orderId, idempotencyKey: `test_pay_cancelled_${runId}` });
-    expect(payCancelledOrder.status).toBe(400);
-    expect(payCancelledOrder.body.error.code).toBe('ORDER_CANCELLED');
   });
 });
