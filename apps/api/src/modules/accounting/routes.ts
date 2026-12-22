@@ -104,6 +104,7 @@ accountingRouter.get('/company-summary', ...adminRead, async (_req, res, next) =
       LEFT JOIN accounting_journal_lines l ON l.account_id = a.id
       LEFT JOIN accounting_journals j ON j.id = l.journal_id AND j.status = 'posted'
       WHERE a.account_code IN ('2000', '2020', '4000', '4010')
+        AND a.currency_code IN ('USD', 'USDT')
       GROUP BY a.currency_code
       ORDER BY a.currency_code
     `);
