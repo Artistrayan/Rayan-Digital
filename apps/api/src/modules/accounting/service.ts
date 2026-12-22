@@ -394,6 +394,20 @@ export async function recordVerifiedSellerRefund(
   const book = bookResult.rows[0] as Record<string, unknown> | undefined;
   if (!book) throw new AppError(404, 'SELLER_FINANCIAL_BOOK_MISSING', 'دفتر مالی فروشنده یافت نشد.');
 
+  const itemRemainingResult = await tx.execute(sql`
+    SELECT COALESCE(SUM(CASE WHEN direction = 'in' THEN amount_minor ELSE -amount_minor END), 0)::text AS remaining
+    FROM seller_financial_ledger_entries
+    WHERE seller_id = ${input.sellerId}
+      AND currency_code = ${input.currencyCode}
+      AND order_id = ${input.orderId}
+      AND order_item_id = ${input.orderItemId}
+      AND entry_type IN ('gross_sale', 'commission', 'refund')
+  `);
+  const itemRemaining = BigInt(String((itemRemainingResult.rows[0] as Record<string, unknown> | undefined)?.remaining ?? '0'));
+  if (itemRemaining < sellerNet) {
+    throw new AppError(409, 'REFUND_EXCEEDS_ITEM_SELLER_INCOME', 'سهم بازپرداخت از درآمد باقی‌مانده این قلم سفارش بیشتر است.');
+  }
+
   const orderBalances = await tx.execute(sql`
     SELECT COALESCE(SUM(pending_delta_minor), 0)::text AS pending,
            COALESCE(SUM(settled_delta_minor), 0)::text AS settled
