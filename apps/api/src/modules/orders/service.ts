@@ -25,7 +25,6 @@ import {
 } from '../../core/crypto.ts';
 import { AppError } from '../../core/errors.ts';
 import {
-  calculateOrderItemFinancials,
   recordOrderSettlementInLedger,
   recordPartialRefundReversalInLedger,
   recordRefundReversalInLedger,
