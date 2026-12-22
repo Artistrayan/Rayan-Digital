@@ -343,6 +343,145 @@ export async function recordVerifiedSellerPayout(
 
 
 /**
+ * Posts a verified order refund against that order's remaining pending and
+ * settled seller income. A post-settlement portion becomes a seller receivable
+ * (1110), never a negative seller payable.
+ */
+export async function recordVerifiedSellerRefund(
+  tx: LedgerTx,
+  input: {
+    sellerId: number;
+    orderId: number;
+    orderItemId: number;
+    refundReference: string;
+    orderNumber: string;
+    currencyCode: FinancialCurrency;
+    grossRefundMinor: string;
+    sellerNetRefundMinor: string;
+    commissionRefundMinor: string;
+    refundEvidenceRef: string;
+    idempotencyKey: string;
+  },
+): Promise<number> {
+  const gross = positiveMinor(input.grossRefundMinor, 'مبلغ کل بازپرداخت');
+  const sellerNet = input.sellerNetRefundMinor === '0' ? 0n : positiveMinor(input.sellerNetRefundMinor, 'سهم فروشنده از بازپرداخت');
+  const commission = input.commissionRefundMinor === '0' ? 0n : positiveMinor(input.commissionRefundMinor, 'برگشت کمیسیون');
+  if (sellerNet + commission !== gross || !input.refundEvidenceRef.trim() || !input.refundReference.trim()) {
+    throw new AppError(400, 'INVALID_REFUND_ALLOCATION', 'تقسیم بازپرداخت بین سهم فروشنده و کمیسیون باید دقیقاً با مبلغ کل برابر باشد و مدرک معتبر داشته باشد.');
+  }
+
+  const prior = await tx.execute(sql`
+    SELECT id, currency_code, reference_type, reference_id, description
+    FROM accounting_journals WHERE idempotency_key = ${input.idempotencyKey} LIMIT 1
+  `);
+  if (prior.rows.length > 0) {
+    const row = prior.rows[0] as Record<string, unknown>;
+    if (
+      row.currency_code !== input.currencyCode ||
+      row.reference_type !== 'verified_seller_refund' ||
+      row.reference_id !== input.refundReference
+    ) {
+      throw new AppError(409, 'REFUND_IDEMPOTENCY_CONFLICT', 'کلید تکرار بازپرداخت با سند دیگری استفاده شده است.');
+    }
+    return Number(row.id);
+  }
+
+  const bookResult = await tx.execute(sql`
+    SELECT id FROM seller_financial_books
+    WHERE seller_id = ${input.sellerId} AND currency_code = ${input.currencyCode}
+    FOR UPDATE
+  `);
+  const book = bookResult.rows[0] as Record<string, unknown> | undefined;
+  if (!book) throw new AppError(404, 'SELLER_FINANCIAL_BOOK_MISSING', 'دفتر مالی فروشنده یافت نشد.');
+
+  const orderBalances = await tx.execute(sql`
+    SELECT COALESCE(SUM(pending_delta_minor), 0)::text AS pending,
+           COALESCE(SUM(settled_delta_minor), 0)::text AS settled
+    FROM seller_financial_ledger_entries
+    WHERE seller_id = ${input.sellerId}
+      AND currency_code = ${input.currencyCode}
+      AND order_id = ${input.orderId}
+  `);
+  const balance = orderBalances.rows[0] as Record<string, unknown> | undefined;
+  const pending = BigInt(String(balance?.pending ?? '0'));
+  const settled = BigInt(String(balance?.settled ?? '0'));
+  if (pending < 0n || settled < 0n || sellerNet > pending + settled) {
+    throw new AppError(409, 'REFUND_EXCEEDS_SELLER_ORDER_INCOME', 'سهم بازپرداخت فروشنده از درآمد باقی‌مانده همین سفارش بیشتر است.');
+  }
+
+  const pendingRefund = sellerNet < pending ? sellerNet : pending;
+  const settledRefund = sellerNet - pendingRefund;
+  const lines: JournalLineInput[] = [];
+  if (pendingRefund > 0n) {
+    lines.push({
+      accountCode: '2000',
+      sellerId: input.sellerId,
+      debitMinor: pendingRefund.toString(),
+      creditMinor: '0',
+      memo: `کسر درآمد در انتظار تسویه بابت بازپرداخت ${input.refundReference}`,
+    });
+  }
+  if (settledRefund > 0n) {
+    lines.push({
+      accountCode: '1110',
+      sellerId: input.sellerId,
+      debitMinor: settledRefund.toString(),
+      creditMinor: '0',
+      memo: `مطالبه از فروشنده بابت بازپرداخت پس از تسویه ${input.refundReference}`,
+    });
+  }
+  if (commission > 0n) {
+    lines.push({
+      accountCode: '4010',
+      debitMinor: commission.toString(),
+      creditMinor: '0',
+      memo: `برگشت کمیسیون سفارش ${input.orderNumber}`,
+    });
+  }
+  lines.push({
+    accountCode: '1010',
+    debitMinor: '0',
+    creditMinor: gross.toString(),
+    memo: `خروج وجه بازپرداخت تأییدشده از حساب واسط ${input.orderNumber}`,
+  });
+
+  const posted = await postJournal(tx, {
+    currencyCode: input.currencyCode,
+    referenceType: 'verified_seller_refund',
+    referenceId: input.refundReference,
+    description: `بازپرداخت تأییدشده سفارش ${input.orderNumber}`,
+    idempotencyKey: input.idempotencyKey,
+    metadata: {
+      sellerId: input.sellerId,
+      orderId: input.orderId,
+      orderItemId: input.orderItemId,
+      refundEvidenceRef: input.refundEvidenceRef,
+      grossRefundMinor: gross.toString(),
+      sellerNetRefundMinor: sellerNet.toString(),
+      commissionRefundMinor: commission.toString(),
+    },
+    lines,
+  });
+  if (!posted.created) return posted.id;
+
+  if (sellerNet > 0n) {
+    await tx.execute(sql`
+      INSERT INTO seller_financial_ledger_entries
+        (book_id, seller_id, currency_code, journal_id, entry_type, direction,
+         amount_minor, pending_delta_minor, settled_delta_minor, order_id,
+         order_item_id, idempotency_key, description, metadata)
+      VALUES
+        (${Number(book.id)}, ${input.sellerId}, ${input.currencyCode}, ${posted.id}, 'refund', 'out',
+         ${sellerNet.toString()}::numeric, -${pendingRefund.toString()}::numeric,
+         -${settledRefund.toString()}::numeric, ${input.orderId}, ${input.orderItemId},
+         ${input.idempotencyKey + ':seller-ledger'}, ${'بازپرداخت سهم فروشنده سفارش ' + input.orderNumber},
+         ${JSON.stringify({ refundEvidenceRef: input.refundEvidenceRef, refundReference: input.refundReference })}::jsonb)
+    `);
+  }
+  return posted.id;
+}
+
+/**
  * Creates a new immutable reversal journal and linked seller-ledger movements.
  * It never edits or deletes the source document. A reversal is rejected if it
  * would make a seller's pending or settled income negative.
