@@ -5,6 +5,7 @@ import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createApiApp } from '../apps/api/src/app.ts';
 import {
+  adminReviewPayoutRequest,
   appendImmutableLedgerEntry,
   createSellerPayoutRequest,
   generateFinancialReconciliationReport,
@@ -267,6 +268,15 @@ describe('Rayan Digital Market PostgreSQL Concurrency, Lifecycle & Hardening Tes
     const rejected = payoutAttempts.filter((r) => r.status === 'rejected');
     expect(fulfilled).toHaveLength(0);
     expect(rejected).toHaveLength(2);
+
+    await expect(
+      adminReviewPayoutRequest(
+        999_999,
+        sellerUserId!,
+        { action: 'approve_and_settle', bankReference: 'manual-reference' },
+        fakeReq,
+      ),
+    ).rejects.toMatchObject({ code: 'VERIFIED_CHAIN_PAYOUT_REQUIRED' });
     for (const result of rejected) {
       if (result.status === 'rejected') {
         expect(result.reason.code).toBe('USDT_PAYOUT_RAIL_NOT_CONFIGURED');
