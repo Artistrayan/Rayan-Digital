@@ -355,6 +355,13 @@ paymentsRouter.post('/initiate', requireAuth, async (req: ApiRequest, res, next)
       if (!order) {
         throw new AppError(404, 'ORDER_NOT_FOUND', 'سفارش یافت نشد.');
       }
+      if (order.currencyCode !== 'IRR') {
+        throw new AppError(
+          503,
+          'PAYMENT_CURRENCY_UNSUPPORTED',
+          'درگاه پرداخت فعلی فقط پرداخت ریالی را پشتیبانی می‌کند؛ سفارش دلاری تا اتصال درگاه ارزی قابل پرداخت نیست.',
+        );
+      }
       if (order.paymentStatus === 'verified') {
         throw new AppError(409, 'ORDER_ALREADY_PAID', 'این سفارش قبلاً پرداخت شده است.');
       }
