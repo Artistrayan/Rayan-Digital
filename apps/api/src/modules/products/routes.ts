@@ -365,6 +365,12 @@ productsRouter.patch('/:id', requireAuth, async (req: ApiRequest, res, next) => 
 
     const parsed = updateProductSchema.parse(req.body);
     const effectiveCurrency = parsed.priceCurrencyCode ?? existing.priceCurrencyCode;
+    if (
+      (parsed.priceAmountMinor !== undefined || parsed.priceCurrencyCode !== undefined || parsed.compareAtPriceAmountMinor !== undefined) &&
+      effectiveCurrency !== 'USD'
+    ) {
+      throw new AppError(409, 'IRR_PRICING_DISABLED', 'قیمت‌گذاری جدید محصولات در حال حاضر فقط با USD مجاز است.');
+    }
     const effectivePrice = parsed.priceAmountMinor ?? existing.priceAmountMinor;
     const effectiveCompareAt =
       parsed.compareAtPriceAmountMinor !== undefined
