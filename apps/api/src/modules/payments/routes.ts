@@ -327,7 +327,9 @@ paymentsRouter.get('/provider-status', (_req, res) => {
   const adapter = getPaymentProviderAdapter();
   sendSuccess(res, {
     provider: adapter.providerName,
-    configured: adapter.isConfigured(),
+    providerConfigured: adapter.isConfigured(),
+    checkoutEnabled: false,
+    disabledReason: 'IRR_CHECKOUT_DISABLED_USDT_ESCROW_NOT_CONFIGURED',
   });
 });
 
@@ -355,13 +357,21 @@ paymentsRouter.post('/initiate', requireAuth, async (req: ApiRequest, res, next)
       if (!order) {
         throw new AppError(404, 'ORDER_NOT_FOUND', 'سفارش یافت نشد.');
       }
-      if (order.currencyCode !== 'IRR') {
+      if (order.currencyCode === 'IRR') {
         throw new AppError(
           503,
-          'PAYMENT_CURRENCY_UNSUPPORTED',
-          'درگاه پرداخت فعلی فقط پرداخت ریالی را پشتیبانی می‌کند؛ سفارش دلاری تا اتصال درگاه ارزی قابل پرداخت نیست.',
+          'IRR_CHECKOUT_DISABLED',
+          'پرداخت ریالی در سیاست فعلی بازار غیرفعال است؛ هیچ نشست پرداخت بانکی جدیدی ایجاد نمی‌شود.',
         );
       }
+      if (order.currencyCode === 'USD') {
+        throw new AppError(
+          503,
+          'USDT_ESCROW_CHECKOUT_NOT_ENABLED',
+          'سفارش دلاری فقط پس از اتصال قرارداد امانی و تأیید پرداخت USDT روی TRON قابل پرداخت خواهد بود.',
+        );
+      }
+      throw new AppError(400, 'PAYMENT_CURRENCY_UNSUPPORTED', 'ارز سفارش پشتیبانی نمی‌شود.');
       if (order.paymentStatus === 'verified') {
         throw new AppError(409, 'ORDER_ALREADY_PAID', 'این سفارش قبلاً پرداخت شده است.');
       }
