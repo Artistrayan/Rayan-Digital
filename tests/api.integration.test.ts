@@ -45,8 +45,10 @@ describe('Rayan Digital Market Live PostgreSQL API Integration Tests', () => {
     }
     if (createdUserId) {
       await db.delete(orders).where(eq(orders.buyerId, createdUserId));
-      await db.delete(sellers).where(eq(sellers.userId, createdUserId));
-      await db.delete(users).where(eq(users.id, createdUserId));
+      // Seller financial books are durable audit records and intentionally
+      // restrict deletion. Archive the test seller and user instead.
+      await db.update(sellers).set({ isTestFixture: true }).where(eq(sellers.userId, createdUserId));
+      await db.update(users).set({ isTestFixture: true }).where(eq(users.id, createdUserId));
     }
     if (secondaryUserId) {
       await db.delete(orders).where(eq(orders.buyerId, secondaryUserId));
