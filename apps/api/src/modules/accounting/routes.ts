@@ -3,9 +3,45 @@ import { sql } from 'drizzle-orm';
 import { db } from '../../../../../packages/database/index.ts';
 import { AppError, sendSuccess } from '../../core/errors.ts';
 import { requireAuth, requirePermission, type ApiRequest } from '../auth/middleware.ts';
+import { reverseAccountingJournal } from './service.ts';
+import { recordAuditLog } from '../../core/audit.ts';
 
 export const accountingRouter = Router();
 const adminRead = [requireAuth, requirePermission('admin:ledger_read')] as const;
+
+accountingRouter.post('/journals/:id/reverse', requireAuth, requirePermission('admin:ledger_post'), async (req: ApiRequest, res, next) => {
+  try {
+    const journalId = Number(req.params.id);
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : '';
+    if (!Number.isSafeInteger(journalId) || journalId <= 0) {
+      throw new AppError(400, 'INVALID_JOURNAL_ID', 'شناسه سند حسابداری معتبر نیست.');
+    }
+    if (reason.length < 5 || reason.length > 500) {
+      throw new AppError(400, 'INVALID_REVERSAL_REASON', 'علت معکوس‌سازی باید بین ۵ تا ۵۰۰ نویسه باشد.');
+    }
+    if (!/^[A-Za-z0-9:_-]{8,160}$/.test(idempotencyKey)) {
+      throw new AppError(400, 'INVALID_IDEMPOTENCY_KEY', 'کلید یکتای عملیات معتبر نیست.');
+    }
+
+    const reversalJournalId = await db.transaction((tx) =>
+      reverseAccountingJournal(tx, { journalId, idempotencyKey, reason }),
+    );
+
+    await recordAuditLog({
+      actorUserId: req.auth!.user.id,
+      action: 'accounting.journal_reversed',
+      targetType: 'accounting_journal',
+      targetId: reversalJournalId,
+      metadata: { sourceJournalId: journalId, reason, idempotencyKey },
+      req,
+    });
+
+    sendSuccess(res, { reversalJournalId }, 201);
+  } catch (err) {
+    next(err);
+  }
+});
 
 accountingRouter.get('/accounts', ...adminRead, async (_req, res, next) => {
   try {
