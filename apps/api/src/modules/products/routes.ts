@@ -364,6 +364,7 @@ productsRouter.patch('/:id', requireAuth, async (req: ApiRequest, res, next) => 
     }
 
     const parsed = updateProductSchema.parse(req.body);
+    const effectiveCurrency = parsed.priceCurrencyCode ?? existing.priceCurrencyCode;
     const effectivePrice = parsed.priceAmountMinor ?? existing.priceAmountMinor;
     const effectiveCompareAt =
       parsed.compareAtPriceAmountMinor !== undefined
@@ -393,9 +394,15 @@ productsRouter.patch('/:id', requireAuth, async (req: ApiRequest, res, next) => 
         ...(parsed.title !== undefined ? { title: parsed.title } : {}),
         ...(parsed.summary !== undefined ? { summary: parsed.summary } : {}),
         ...(parsed.description !== undefined ? { description: parsed.description } : {}),
-        ...(parsed.priceAmountMinor !== undefined ? { priceIrr: parsed.priceAmountMinor, priceAmountMinor: parsed.priceAmountMinor } : {}),
-        ...(parsed.priceCurrencyCode !== undefined ? { priceCurrencyCode: parsed.priceCurrencyCode } : {}),
-        ...(parsed.compareAtPriceAmountMinor !== undefined ? { compareAtPriceIrr: parsed.compareAtPriceAmountMinor, compareAtPriceAmountMinor: parsed.compareAtPriceAmountMinor } : {}),
+        ...((parsed.priceAmountMinor !== undefined || parsed.priceCurrencyCode !== undefined) ? {
+          priceIrr: effectiveCurrency === 'IRR' ? effectivePrice : 0,
+          priceAmountMinor: effectivePrice,
+          priceCurrencyCode: effectiveCurrency,
+        } : {}),
+        ...(parsed.compareAtPriceAmountMinor !== undefined ? {
+          compareAtPriceIrr: effectiveCurrency === 'IRR' ? parsed.compareAtPriceAmountMinor : null,
+          compareAtPriceAmountMinor: parsed.compareAtPriceAmountMinor,
+        } : {}),
         ...(parsed.categoryId !== undefined ? { categoryId: parsed.categoryId } : {}),
         ...(parsed.productType !== undefined ? { productType: parsed.productType } : {}),
         ...(parsed.deliveryType !== undefined ? { deliveryType: parsed.deliveryType } : {}),
