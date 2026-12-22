@@ -54,6 +54,60 @@ accountingRouter.get('/seller-books', ...adminRead, async (req, res, next) => {
   }
 });
 
+accountingRouter.get('/company-summary', ...adminRead, async (_req, res, next) => {
+  try {
+    const result = await db.execute(sql`
+      SELECT a.currency_code AS "currencyCode",
+             SUM(CASE WHEN a.account_code IN ('4000', '4010')
+                      THEN l.credit_minor - l.debit_minor ELSE 0 END)::text AS "companyRevenueMinor",
+             SUM(CASE WHEN a.account_code = '2000'
+                      THEN l.credit_minor - l.debit_minor ELSE 0 END)::text AS "sellerNetPayableMinor",
+             SUM(CASE WHEN a.account_code = '2020'
+                      THEN l.credit_minor - l.debit_minor ELSE 0 END)::text AS "customerFundsHeldMinor"
+      FROM accounting_accounts a
+      LEFT JOIN accounting_journal_lines l ON l.account_id = a.id
+      LEFT JOIN accounting_journals j ON j.id = l.journal_id AND j.status = 'posted'
+      WHERE a.account_code IN ('2000', '2020', '4000', '4010')
+      GROUP BY a.currency_code
+      ORDER BY a.currency_code
+    `);
+    sendSuccess(res, { summary: result.rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+accountingRouter.get('/seller-books/:sellerId/entries', ...adminRead, async (req, res, next) => {
+  try {
+    const sellerId = Number(req.params.sellerId);
+    if (!Number.isSafeInteger(sellerId) || sellerId <= 0) {
+      throw new AppError(400, 'INVALID_SELLER_ID', 'شناسه فروشنده معتبر نیست.');
+    }
+    const currencyCode = String(req.query.currencyCode ?? '');
+    if (currencyCode !== 'USD' && currencyCode !== 'USDT') {
+      throw new AppError(400, 'INVALID_CURRENCY', 'ارز دفتر باید USD یا USDT باشد.');
+    }
+    const result = await db.execute(sql`
+      SELECT e.id, e.entry_type AS "entryType", e.direction,
+             e.amount_minor::text AS "amountMinor",
+             e.pending_delta_minor::text AS "pendingDeltaMinor",
+             e.settled_delta_minor::text AS "settledDeltaMinor",
+             e.journal_id AS "journalId", j.journal_number AS "journalNumber",
+             e.order_id AS "orderId", e.order_item_id AS "orderItemId",
+             e.reversal_of AS "reversalOf", e.idempotency_key AS "idempotencyKey",
+             e.description, e.metadata, e.created_at AS "createdAt"
+      FROM seller_financial_ledger_entries e
+      JOIN accounting_journals j ON j.id = e.journal_id
+      WHERE e.seller_id = ${sellerId} AND e.currency_code = ${currencyCode}
+      ORDER BY e.created_at DESC, e.id DESC
+      LIMIT 500
+    `);
+    sendSuccess(res, { entries: result.rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
 accountingRouter.get('/trial-balance', ...adminRead, async (_req, res, next) => {
   try {
     const result = await db.execute(sql`
@@ -114,6 +168,7 @@ accountingRouter.get('/journals', ...adminRead, async (req, res, next) => {
              COALESCE(jsonb_agg(jsonb_build_object(
                'accountCode', a.account_code,
                'accountName', a.account_name,
+               'sellerId', l.seller_id,
                'debitMinor', l.debit_minor::text,
                'creditMinor', l.credit_minor::text,
                'memo', l.memo
