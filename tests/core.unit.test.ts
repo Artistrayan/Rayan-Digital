@@ -15,6 +15,7 @@ import {
 import { inspectZipArchiveBuffer } from '../apps/api/src/modules/storage/scanner.ts';
 import { validateUploadBuffer } from '../apps/api/src/modules/storage/service.ts';
 import { validateProductAttributesAgainstSchema } from '../packages/validation/index.ts';
+import { assertBalancedJournalLines } from '../apps/api/src/modules/accounting/service.ts';
 
 function buildMinimalZipBuffer(
   entries: Array<{ name: string; compressedSize: number; uncompressedSize: number }>,
@@ -248,5 +249,37 @@ describe('Dynamic Category Attributes & Financial Math', () => {
 
     expect(totalPlatform).toBe(commissionAmountIrr);
     expect(totalSeller).toBe(sellerNetAmountIrr);
+  });
+});
+
+
+describe('Immutable double-entry accounting validation', () => {
+  it('accepts a balanced seller sale with commission separated from seller income', () => {
+    expect(() => assertBalancedJournalLines([
+      { accountCode: '1010', debitMinor: '100000', creditMinor: '0', memo: 'Clearing' },
+      { accountCode: '2000', sellerId: 7, debitMinor: '0', creditMinor: '90000', memo: 'Seller net' },
+      { accountCode: '4010', debitMinor: '0', creditMinor: '10000', memo: 'Company commission' },
+    ])).not.toThrow();
+  });
+
+  it('rejects an unbalanced journal', () => {
+    expect(() => assertBalancedJournalLines([
+      { accountCode: '1010', debitMinor: '100000', creditMinor: '0', memo: 'Clearing' },
+      { accountCode: '2000', sellerId: 7, debitMinor: '0', creditMinor: '89999', memo: 'Seller net' },
+    ])).toThrow(/باید دقیقاً برابر/);
+  });
+
+  it('requires seller identity on the seller payable control account', () => {
+    expect(() => assertBalancedJournalLines([
+      { accountCode: '1010', debitMinor: '100', creditMinor: '0', memo: 'Clearing' },
+      { accountCode: '2000', debitMinor: '0', creditMinor: '100', memo: 'Seller net' },
+    ])).toThrow(/شناسه فروشنده/);
+  });
+
+  it('rejects a line that has both debit and credit values', () => {
+    expect(() => assertBalancedJournalLines([
+      { accountCode: '1010', debitMinor: '100', creditMinor: '100', memo: 'Invalid' },
+      { accountCode: '2000', sellerId: 7, debitMinor: '0', creditMinor: '200', memo: 'Seller net' },
+    ])).toThrow(/فقط یک طرف/);
   });
 });
