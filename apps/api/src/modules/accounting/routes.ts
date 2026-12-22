@@ -98,12 +98,14 @@ accountingRouter.get('/company-summary', ...adminRead, async (_req, res, next) =
                       THEN l.credit_minor - l.debit_minor ELSE 0 END)::text AS "companyRevenueMinor",
              SUM(CASE WHEN a.account_code = '2000'
                       THEN l.credit_minor - l.debit_minor ELSE 0 END)::text AS "sellerNetPayableMinor",
+             SUM(CASE WHEN a.account_code = '1110'
+                      THEN l.debit_minor - l.credit_minor ELSE 0 END)::text AS "sellerReceivableMinor",
              SUM(CASE WHEN a.account_code = '2020'
                       THEN l.credit_minor - l.debit_minor ELSE 0 END)::text AS "customerFundsHeldMinor"
       FROM accounting_accounts a
       LEFT JOIN accounting_journal_lines l ON l.account_id = a.id
       LEFT JOIN accounting_journals j ON j.id = l.journal_id AND j.status = 'posted'
-      WHERE a.account_code IN ('2000', '2020', '4000', '4010')
+      WHERE a.account_code IN ('1110', '2000', '2020', '4000', '4010')
         AND a.currency_code IN ('USD', 'USDT')
       GROUP BY a.currency_code
       ORDER BY a.currency_code
