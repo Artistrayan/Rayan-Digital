@@ -1234,9 +1234,9 @@ export function AdminPortalView({ session }: { session: AuthSessionState | null 
             <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">گزارش تطبیق دفتر کل مالی</h3>
+                  <h3 className="text-base font-bold text-slate-900">گزارش سوابق دفتر قدیمی IRR</h3>
                   <p className="text-xs text-slate-500">
-                    وضعیت تراز: {ledgerReport.healthy ? 'کاملاً متوازن (بدون مغایرت)' : `${ledgerReport.discrepancies.length} مغایرت شناسایی شد`} · فروش تأییدشده: {formatUSD(ledgerReport.orderTotals.grossVerifiedIrr)}
+                    این گزارش فقط سوابق قدیمی IRR است و مبنای دفترهای جاری USD و USDT نیست. وضعیت تطبیق سوابق: {ledgerReport.healthy ? 'بدون مغایرت' : `${ledgerReport.discrepancies.length} مغایرت`}
                   </p>
                 </div>
                 <a
