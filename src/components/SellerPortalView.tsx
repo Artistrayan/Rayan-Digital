@@ -136,6 +136,7 @@ export function SellerPortalView({
   const [deliveryType, setDeliveryType] = useState<DeliveryType>('auto_file');
   const priceCurrencyCode: 'USD' = 'USD';
   const [priceInput, setPriceInput] = useState('0');
+  const [productImageFile, setProductImageFile] = useState<File | null>(null);
   const [dynAttrs, setDynAttrs] = useState<Record<string, unknown>>({});
 
   // Product Inventory (License Keys + Private File Upload)
@@ -241,8 +242,21 @@ export function SellerPortalView({
     e.preventDefault();
     setError(null);
     setNotice(null);
+    const price = Number(priceInput);
+    if (!Number.isFinite(price) || price < 0) {
+      setError('قیمت باید عددی معتبر و بزرگ‌تر یا مساوی صفر باشد.');
+      return;
+    }
+    if (productImageFile && !['image/jpeg', 'image/png', 'image/webp'].includes(productImageFile.type)) {
+      setError('تصویر محصول باید JPG، PNG یا WebP باشد.');
+      return;
+    }
+    if (productImageFile && productImageFile.size > 5 * 1024 * 1024) {
+      setError('حجم تصویر محصول نباید بیشتر از ۵ مگابایت باشد.');
+      return;
+    }
     try {
-      await apiRequest('/products', {
+      const created = await apiRequest<{ product: { id: number } }>('/products', {
         method: 'POST',
         body: JSON.stringify({
           categoryId,
@@ -253,22 +267,48 @@ export function SellerPortalView({
           productType,
           deliveryType,
           priceCurrencyCode,
-          priceAmountMinor: Math.round(Number(priceInput || '0') * 100),
+          priceAmountMinor: Math.round(price * 100),
           attributes: dynAttrs,
           submitForReview: true,
         }),
       });
-      setNotice('محصول ثبت شد و به صف بررسی مدیر ارسال گردید.');
+      if (productImageFile) {
+        const file = productImageFile;
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const raw = String(reader.result || '');
+            const comma = raw.indexOf(',');
+            resolve(comma >= 0 ? raw.slice(comma + 1) : raw);
+          };
+          reader.onerror = () => reject(new Error('خواندن تصویر ناموفق بود.'));
+          reader.readAsDataURL(file);
+        });
+        await apiRequest(`/products/${created.product.id}/assets`, {
+          method: 'POST',
+          body: JSON.stringify({
+            filename: file.name,
+            mimeType: file.type,
+            contentBase64: base64,
+            isPublicPreview: true,
+          }),
+        });
+        setNotice('محصول ثبت شد؛ تصویر آن نیز بارگذاری و برای نمایش پس از تأیید محصول آماده شد.');
+      } else {
+        setNotice('محصول ثبت شد و به صف بررسی مدیر ارسال گردید.');
+      }
       setTitle('');
       setSlug('');
       setSummary('');
       setProductDesc('');
+      setPriceInput('0');
+      setProductImageFile(null);
       await loadData();
     } catch (err) {
       if (err instanceof ApiClientError && err.details?.length) {
         setError(err.details.map((d) => d.message).join(' | '));
       } else {
-        setError(err instanceof ApiClientError ? err.message : 'خطا در ثبت محصول.');
+        setError(err instanceof ApiClientError ? err.message : 'خطا در ثبت محصول یا بارگذاری تصویر.');
       }
     }
   };
@@ -537,6 +577,12 @@ export function SellerPortalView({
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <input type="text" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="عنوان محصول" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                       <input type="text" required value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="product-slug" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                    </div>
+                    <div className="space-y-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3">
+                      <label className="block text-xs font-semibold text-slate-700">تصویر اصلی محصول</label>
+                      <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setProductImageFile(e.target.files?.[0] || null)} className="block w-full text-xs text-slate-600" />
+                      <p className="text-[11px] leading-5 text-slate-500">فرمت‌های JPG، PNG و WebP؛ حداکثر ۵ مگابایت. تصویر پس از تأیید محصول در ویترین نمایش داده می‌شود.</p>
+                      {productImageFile && <p className="text-xs font-medium text-emerald-700">انتخاب‌شده: {productImageFile.name}</p>}
                     </div>
                     <input type="text" required value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="خلاصه کوتاه محصول (حداقل ۱۰ کاراکتر)" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                     <textarea required rows={3} value={productDesc} onChange={(e) => setProductDesc(e.target.value)} placeholder="توضیحات کامل محصول (حداقل ۲۰ کاراکتر)" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
