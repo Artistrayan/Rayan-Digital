@@ -188,6 +188,10 @@ sellersRouter.patch('/me/shop', requireAuth, requirePermission('seller:manage_sh
         ...(parsed.shopName !== undefined ? { shopName: parsed.shopName } : {}),
         ...(parsed.description !== undefined ? { description: parsed.description } : {}),
         ...(parsed.shebaNumber !== undefined ? { shebaNumber: parsed.shebaNumber } : {}),
+        ...(parsed.usdtWalletAddress !== undefined ? {
+          usdtWalletAddress: parsed.usdtWalletAddress || null,
+          usdtNetworkCode: parsed.usdtWalletAddress ? (parsed.usdtNetworkCode ?? 'TRC20') : null,
+        } : {}),
         ...(parsed.supportPhone !== undefined ? { supportPhone: parsed.supportPhone } : {}),
         updatedAt: new Date(),
       })

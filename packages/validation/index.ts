@@ -85,6 +85,12 @@ export const sellerSettingsSchema = z.object({
     .toUpperCase()
     .regex(/^IR\d{24}$/, 'شماره شبا معتبر نیست')
     .optional(),
+  usdtWalletAddress: z.union([
+    z.string().trim().regex(/^T[1-9A-HJ-NP-Za-km-z]{33}$/, 'آدرس کیف پول USDT روی شبکه TRC20 معتبر نیست'),
+    z.literal(''),
+    z.null(),
+  ]).optional(),
+  usdtNetworkCode: z.literal('TRC20').optional(),
   supportPhone: z
     .string()
     .trim()
@@ -356,45 +362,4 @@ export function validateProductAttributesAgainstSchema(
   let extraCount = 0;
 
   for (const [key, val] of Object.entries(attributes)) {
-    if (defMap.has(key) || val === undefined || val === null || val === '') {
-      continue;
-    }
-    if (!SAFE_ATTR_KEY_RE.test(key)) {
-      errors.push({ field: `attributes.${key}`, message: 'نام کلید ویژگی نامعتبر است.' });
-      continue;
-    }
-    extraCount += 1;
-    if (extraCount > MAX_EXTRA_ATTRIBUTES) {
-      errors.push({ field: 'attributes', message: 'تعداد ویژگی‌های اضافی بیش از حد مجاز است.' });
-      break;
-    }
-    if (typeof val === 'string') {
-      if (val.trim().length > 500) {
-        errors.push({ field: `attributes.${key}`, message: 'مقدار ویژگی بیش از حد طولانی است.' });
-      } else {
-        sanitized[key] = val.trim();
-      }
-    } else if (typeof val === 'number') {
-      if (Number.isFinite(val)) {
-        sanitized[key] = val;
-      } else {
-        errors.push({ field: `attributes.${key}`, message: 'مقدار عددی ویژگی نامعتبر است.' });
-      }
-    } else if (typeof val === 'boolean') {
-      sanitized[key] = val;
-    }
-  }
-
-  return { valid: errors.length === 0, errors, sanitized };
-}
-
-export const createProductReviewSchema = z.object({
-  rating: z.number().int().min(1).max(5),
-  title: z.string().trim().min(3).max(120).optional(),
-  body: z.string().trim().min(20).max(3000),
-});
-
-export const moderateProductReviewSchema = z.object({
-  status: z.enum(['approved', 'rejected']),
-  moderationNote: z.string().trim().max(1000).optional(),
-});
+    if (defMap.has(key) || val === undefine
