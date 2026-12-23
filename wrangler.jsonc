@@ -25,7 +25,8 @@
   "vars": {
     "NODE_ENV": "production",
     "RUNTIME_TARGET": "cloudflare-worker",
-    "APP_URL": "https://rayan-digital-market.rayan-market.workers.dev"
+    "APP_URL": "https://rayan-digital-market.rayan-market.workers.dev",
+    "PAYMENT_GATEWAY_PROVIDER": "payping"
   },
   "triggers": {
     "crons": [
