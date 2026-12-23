@@ -361,17 +361,19 @@ paymentsRouter.post('/initiate', requireAuth, async (req: ApiRequest, res, next)
       if (!order) {
         throw new AppError(404, 'ORDER_NOT_FOUND', 'سفارش یافت نشد.');
       }
-      if (order.currencyCode === 'IRR' && (adapter.providerName !== 'payping' || !adapter.isConfigured())) {
-        throw new AppError(503, 'PAYPING_NOT_CONFIGURED', 'برای سفارش ریالی باید درگاه پی‌پینگ با توکن معتبر پیکربندی شود.');
-      }
-      if (order.currencyCode === 'USD') {
+      if (order.currencyCode === 'IRR') {
+        if (adapter.providerName !== 'payping' || !adapter.isConfigured()) {
+          throw new AppError(503, 'PAYPING_NOT_CONFIGURED', 'برای سفارش ریالی باید درگاه پی‌پینگ با توکن معتبر پیکربندی شود.');
+        }
+      } else if (order.currencyCode === 'USD') {
         throw new AppError(
           503,
           'USDT_ESCROW_CHECKOUT_NOT_ENABLED',
           'سفارش دلاری فقط پس از اتصال قرارداد امانی و تأیید پرداخت USDT روی TRON قابل پرداخت خواهد بود.',
         );
+      } else {
+        throw new AppError(400, 'PAYMENT_CURRENCY_UNSUPPORTED', 'ارز سفارش پشتیبانی نمی‌شود.');
       }
-      throw new AppError(400, 'PAYMENT_CURRENCY_UNSUPPORTED', 'ارز سفارش پشتیبانی نمی‌شود.');
       if (order.paymentStatus === 'verified') {
         throw new AppError(409, 'ORDER_ALREADY_PAID', 'این سفارش قبلاً پرداخت شده است.');
       }
