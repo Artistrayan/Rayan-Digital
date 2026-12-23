@@ -1,5 +1,8 @@
 -- Enable the IRR seller sub-ledger without changing historical USD/USDT balances.
 -- PayPing's API boundary uses Toman; all persisted order and ledger amounts remain IRR.
+-- IRR is already registered in accounting_currencies; widen the existing checks in place.
+ALTER TABLE seller_financial_books
+  DROP CONSTRAINT IF EXISTS seller_financial_books_currency_code_check;
 ALTER TABLE seller_financial_books
   DROP CONSTRAINT IF EXISTS seller_financial_books_currency_ck;
 ALTER TABLE seller_financial_books
