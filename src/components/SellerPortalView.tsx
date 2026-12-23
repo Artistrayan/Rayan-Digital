@@ -229,7 +229,11 @@ export function SellerPortalView({
       setNotice('درخواست فروشندگی و احراز هویت با موفقیت ثبت شد و در انتظار بررسی مدیر است.');
       await loadData();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'ثبت درخواست ناموفق بود.');
+      if (err instanceof ApiClientError && err.details?.length) {
+        setError(err.details.map((detail) => detail.message).join(' | '));
+      } else {
+        setError(err instanceof ApiClientError ? err.message : 'ثبت درخواست ناموفق بود.');
+      }
     }
   };
 
@@ -375,11 +379,11 @@ export function SellerPortalView({
           <h3 className="text-base font-bold text-slate-900">درخواست تبدیل حساب به فروشنده</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <input type="text" required value={shopName} onChange={(e) => setShopName(e.target.value)} placeholder="نام فروشگاه" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            <input type="text" required value={shopSlug} onChange={(e) => setShopSlug(e.target.value)} placeholder="shop-slug" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            <input type="text" required minLength={3} maxLength={80} pattern="[a-z0-9-]+" title="فقط حروف انگلیسی کوچک، عدد و خط تیره؛ حداقل ۳ کاراکتر" value={shopSlug} onChange={(e) => setShopSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} placeholder="shop-slug" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             <input type="text" required value={nationalId} onChange={(e) => setNationalId(e.target.value)} placeholder="کد ملی ۱۰ رقمی" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             <input type="text" required value={supportPhone} onChange={(e) => setSupportPhone(e.target.value)} placeholder="09123456789" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </div>
-          <textarea required rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="توضیحات فروشگاه و نوع محصولات دیجیتال" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          <textarea required minLength={10} maxLength={2000} rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="توضیحات فروشگاه و نوع محصولات دیجیتال (حداقل ۱۰ کاراکتر)" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           <button type="submit" className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-slate-800">
             ارسال درخواست فروشندگی
           </button>
