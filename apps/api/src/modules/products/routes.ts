@@ -102,8 +102,11 @@ productsRouter.get('/mine', requireAuth, async (req: ApiRequest, res, next) => {
     const rows = await db
       .select({
         id: products.id,
+        categoryId: products.categoryId,
         title: products.title,
         slug: products.slug,
+        summary: products.summary,
+        description: products.description,
         productType: products.productType,
         deliveryType: products.deliveryType,
         priceIrr: products.priceIrr,
