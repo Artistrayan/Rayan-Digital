@@ -503,7 +503,11 @@ export function StorefrontView({
                   <div>
                     <div className="aspect-4/3 w-full overflow-hidden bg-slate-100">
                       <img
-                        src="/src/assets/images/product_software_pack_1797601563144.jpg"
+                        src={`/api/v1/products/${encodeURIComponent(product.slug)}/preview-image`}
+                        onError={(event) => {
+                          event.currentTarget.onerror = null;
+                          event.currentTarget.src = "/src/assets/images/product_software_pack_1797601563144.jpg";
+                        }}
                         alt={product.title}
                         referrerPolicy="no-referrer"
                         className="h-full w-full object-cover"
