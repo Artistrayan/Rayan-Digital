@@ -415,12 +415,11 @@ describe('Rayan Digital Market PostgreSQL Concurrency, Lifecycle & Hardening Tes
     const unauthNotif = await request(app).get('/api/v1/notifications');
     expect(unauthNotif.status).toBe(401);
 
-    // The legacy bank adapter may be configured, but checkout must remain
-    // disabled under the current USD/USDT-only policy.
+    // IRR checkout is enabled only when the PayPing adapter is configured.
     const paymentProviderStatus = await request(app).get('/api/v1/payments/provider-status');
     expect(paymentProviderStatus.status).toBe(200);
     expect(paymentProviderStatus.body.data.checkoutEnabled).toBe(false);
-    expect(paymentProviderStatus.body.data.disabledReason).toBe('IRR_CHECKOUT_DISABLED_USDT_ESCROW_NOT_CONFIGURED');
+    expect(paymentProviderStatus.body.data.disabledReason).toBe('IRR_GATEWAY_NOT_CONFIGURED');
 
     const [legacyOrder] = await db.insert(orders).values({
       orderNumber: `RDM-LEGACY-${runId}`,
