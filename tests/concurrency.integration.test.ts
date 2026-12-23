@@ -437,7 +437,7 @@ describe('Rayan Digital Market PostgreSQL Concurrency, Lifecycle & Hardening Tes
       .set('Authorization', `Bearer ${token}`)
       .send({ orderId: legacyOrder.id, idempotencyKey: `conc_legacy_payment_attempt_${runId}` });
     expect(legacyPaymentAttempt.status).toBe(503);
-    expect(legacyPaymentAttempt.body.error.code).toBe('IRR_CHECKOUT_DISABLED');
+    expect(legacyPaymentAttempt.body.error.code).toBe('PAYPING_NOT_CONFIGURED');
     const [paymentReservation] = await db.select({ id: paymentTransactions.id })
       .from(paymentTransactions)
       .where(eq(paymentTransactions.orderId, legacyOrder.id)).limit(1);
