@@ -26,6 +26,7 @@ import { recordAuditLog } from '../../core/audit.ts';
 import { AppError, sendSuccess } from '../../core/errors.ts';
 import { authenticateOptional, requireAuth, requirePermission, type ApiRequest } from '../auth/middleware.ts';
 import { createUserNotification } from '../notifications/service.ts';
+import { readRawPrivateAssetBuffer } from '../storage/service.ts';
 import {
   addLicenseKeysToProduct,
   attachPrivateAssetToProduct,
@@ -39,6 +40,7 @@ const uploadAssetSchema = z.object({
   filename: z.string().trim().min(3).max(200),
   mimeType: z.string().trim().min(3).max(120),
   contentBase64: z.string().min(4),
+  isPublicPreview: z.boolean().optional(),
 });
 
 productsRouter.get('/', authenticateOptional, async (req: ApiRequest, res, next) => {
@@ -117,6 +119,30 @@ productsRouter.get('/mine', requireAuth, async (req: ApiRequest, res, next) => {
       .orderBy(desc(products.createdAt));
 
     sendSuccess(res, { products: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+productsRouter.get('/:slug/preview-image', async (req, res, next) => {
+  try {
+    const [product] = await db.select({ id: products.id, status: products.status })
+      .from(products).where(eq(products.slug, req.params.slug)).limit(1);
+    if (!product || product.status !== 'approved') {
+      throw new AppError(404, 'PRODUCT_PREVIEW_NOT_FOUND', 'تصویر محصول یافت نشد.');
+    }
+    const [asset] = await db.select().from(productAssets)
+      .where(and(eq(productAssets.productId, product.id), eq(productAssets.isPublicPreview, true)))
+      .orderBy(desc(productAssets.createdAt)).limit(1);
+    if (!asset || !asset.mimeType.startsWith('image/') || asset.scanStatus === 'infected' || asset.quarantinedAt) {
+      throw new AppError(404, 'PRODUCT_PREVIEW_NOT_FOUND', 'تصویر تأییدشده‌ای برای این محصول وجود ندارد.');
+    }
+    const buffer = await readRawPrivateAssetBuffer(asset.storageDriver, asset.storageKey);
+    res.setHeader('Content-Type', asset.mimeType);
+    res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(buffer);
   } catch (err) {
     next(err);
   }
