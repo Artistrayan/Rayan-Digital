@@ -112,7 +112,7 @@ export function SellerPortalView({
   const [report, setReport] = useState<SellerReportDto | null>(null);
   const [orders, setOrders] = useState<SellerOrderItemRow[]>([]);
   const [myProducts, setMyProducts] = useState<
-    Array<{ id: number; title: string; slug: string; priceIrr: number; priceCurrencyCode: 'IRR' | 'USD'; priceAmountMinor: number; status: string; deliveryType?: string }>
+    Array<{ id: number; categoryId: number; title: string; slug: string; summary: string; description: string; productType: ProductType; priceIrr: number; priceCurrencyCode: 'IRR' | 'USD'; priceAmountMinor: number; status: string; deliveryType?: DeliveryType }>
   >([]);
   const [categories, setCategories] = useState<CategoryDto[]>([]);
   const [loading, setLoading] = useState(false);
@@ -142,6 +142,12 @@ export function SellerPortalView({
   // Product Inventory (License Keys + Private File Upload)
   const [selectedProdId, setSelectedProdId] = useState<number | null>(null);
   const [inventory, setInventory] = useState<ProductInventoryDto | null>(null);
+  const [editingProduct, setEditingProduct] = useState<{
+    id: number; categoryId: number; title: string; slug: string; summary: string;
+    description: string; productType: ProductType; deliveryType: DeliveryType;
+    priceInput: string;
+  } | null>(null);
+  const [savingProduct, setSavingProduct] = useState(false);
   const [licenseKeysText, setLicenseKeysText] = useState('');
   const [uploadingFile, setUploadingFile] = useState(false);
 
@@ -158,7 +164,7 @@ export function SellerPortalView({
         apiRequest<{ seller: SellerDto | null; orders?: SellerOrderItemRow[] }>('/sellers/me/shop'),
         apiRequest<{ categories: CategoryDto[] }>('/categories'),
         apiRequest<{
-          products: Array<{ id: number; title: string; slug: string; priceIrr: number; priceCurrencyCode: 'IRR' | 'USD'; priceAmountMinor: number; status: string; deliveryType?: string }>;
+          products: Array<{ id: number; categoryId: number; title: string; slug: string; summary: string; description: string; productType: ProductType; priceIrr: number; priceCurrencyCode: 'IRR' | 'USD'; priceAmountMinor: number; status: string; deliveryType?: DeliveryType }>;
         }>('/products/mine'),
       ]);
       setSeller(shopRes.seller);
@@ -310,6 +316,65 @@ export function SellerPortalView({
       } else {
         setError(err instanceof ApiClientError ? err.message : 'خطا در ثبت محصول یا بارگذاری تصویر.');
       }
+    }
+  };
+
+  const handleEditProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProduct) return;
+    setSavingProduct(true);
+    setError(null);
+    setNotice(null);
+    const amount = Number(editingProduct.priceInput);
+    if (!Number.isFinite(amount) || amount < 0) {
+      setError('قیمت محصول باید صفر یا بیشتر باشد.');
+      setSavingProduct(false);
+      return;
+    }
+    try {
+      await apiRequest(`/products/${editingProduct.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          categoryId: editingProduct.categoryId,
+          title: editingProduct.title,
+          slug: editingProduct.slug,
+          summary: editingProduct.summary,
+          description: editingProduct.description,
+          productType: editingProduct.productType,
+          deliveryType: editingProduct.deliveryType,
+          priceCurrencyCode: 'USD',
+          priceAmountMinor: Math.round(amount * 100),
+        }),
+      });
+      setEditingProduct(null);
+      setNotice('تغییرات محصول ذخیره شد. اگر محصول قبلاً منتشر شده بود، برای بررسی دوباره به مدیر ارسال شد.');
+      await loadData();
+    } catch (err) {
+      if (err instanceof ApiClientError && err.details?.length) {
+        setError(err.details.map((d) => d.message).join(' | '));
+      } else {
+        setError(err instanceof ApiClientError ? err.message : 'ویرایش محصول ناموفق بود.');
+      }
+    } finally {
+      setSavingProduct(false);
+    }
+  };
+
+  const handleArchiveProduct = async (productId: number, productTitle: string) => {
+    if (!window.confirm(`محصول «${productTitle}» از ویترین خارج و بایگانی شود؟ سوابق سفارش حفظ می‌شوند.`)) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/products/${productId}`, { method: 'DELETE' });
+      if (selectedProdId === productId) {
+        setSelectedProdId(null);
+        setInventory(null);
+      }
+      if (editingProduct?.id === productId) setEditingProduct(null);
+      setNotice('محصول بایگانی شد و از ویترین خارج گردید؛ سوابق سفارش‌ها حفظ شده‌اند.');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'بایگانی محصول ناموفق بود.');
     }
   };
 
@@ -629,19 +694,57 @@ export function SellerPortalView({
                   ) : (
                     <div className="divide-y divide-slate-100">
                       {myProducts.map((p) => (
-                        <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
-                          <div>
+                        <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs">
+                          <div className="min-w-0">
                             <p className="font-semibold text-slate-900">{p.title}</p>
                             <p className="font-mono-num text-slate-500">{new Intl.NumberFormat('en-US', { style: 'currency', currency: p.priceCurrencyCode, maximumFractionDigits: p.priceCurrencyCode === 'USD' ? 2 : 0 }).format(p.priceAmountMinor / (p.priceCurrencyCode === 'USD' ? 100 : 1))} · {p.status}</p>
                           </div>
-                          <button type="button" onClick={() => loadInventory(p.id)} className="rounded-lg border border-slate-300 px-3 py-1 font-medium text-slate-800 hover:bg-slate-50">
-                            مدیریت موجودی
-                          </button>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button type="button" onClick={() => setEditingProduct({
+                              id: p.id, categoryId: p.categoryId, title: p.title, slug: p.slug,
+                              summary: p.summary, description: p.description, productType: p.productType,
+                              deliveryType: p.deliveryType || 'auto_file',
+                              priceInput: (p.priceAmountMinor / (p.priceCurrencyCode === 'USD' ? 100 : 1)).toFixed(p.priceCurrencyCode === 'USD' ? 2 : 0),
+                            })} className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-100">
+                              ویرایش
+                            </button>
+                            <button type="button" onClick={() => loadInventory(p.id)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-medium text-slate-800 hover:bg-slate-50">
+                              موجودی
+                            </button>
+                            {p.status !== 'archived' && <button type="button" onClick={() => handleArchiveProduct(p.id, p.title)} className="rounded-lg border border-red-200 px-3 py-1.5 font-medium text-red-700 hover:bg-red-50">حذف</button>}
+                          </div>
                         </div>
                       ))}
                     </div>
                   )}
                 </div>
+
+                {editingProduct && (
+                  <form onSubmit={handleEditProduct} className="rounded-xl border border-amber-200 bg-amber-50/50 p-5 space-y-3 text-xs">
+                    <div className="flex items-center justify-between gap-3">
+                      <h4 className="text-sm font-bold text-slate-900">ویرایش محصول #{editingProduct.id}</h4>
+                      <button type="button" onClick={() => setEditingProduct(null)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5">انصراف</button>
+                    </div>
+                    <select required value={editingProduct.categoryId} onChange={(e) => setEditingProduct((v) => v ? {...v, categoryId: Number(e.target.value)} : v)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+                      {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.nameFa}</option>)}
+                    </select>
+                    <input required minLength={3} maxLength={180} value={editingProduct.title} onChange={(e) => setEditingProduct((v) => v ? {...v, title: e.target.value} : v)} placeholder="عنوان محصول" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2" />
+                    <input required minLength={3} maxLength={180} pattern="[a-z0-9-]+" dir="ltr" value={editingProduct.slug} onChange={(e) => setEditingProduct((v) => v ? {...v, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '')} : v)} placeholder="product-slug" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2" />
+                    <input required minLength={10} maxLength={400} value={editingProduct.summary} onChange={(e) => setEditingProduct((v) => v ? {...v, summary: e.target.value} : v)} placeholder="خلاصه محصول" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2" />
+                    <textarea required minLength={20} maxLength={10000} rows={4} value={editingProduct.description} onChange={(e) => setEditingProduct((v) => v ? {...v, description: e.target.value} : v)} placeholder="توضیحات کامل محصول" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2" />
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <select value={editingProduct.productType} onChange={(e) => setEditingProduct((v) => v ? {...v, productType: e.target.value as ProductType} : v)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+                        {Object.entries(PRODUCT_TYPE_LABELS_FA).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                      </select>
+                      <select value={editingProduct.deliveryType} onChange={(e) => setEditingProduct((v) => v ? {...v, deliveryType: e.target.value as DeliveryType} : v)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+                        {Object.entries(DELIVERY_TYPE_LABELS_FA).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                      </select>
+                    </div>
+                    <label className="block font-semibold">قیمت (USD) — صفر برای محصول رایگان</label>
+                    <input type="number" required min={0} step={0.01} value={editingProduct.priceInput} onChange={(e) => setEditingProduct((v) => v ? {...v, priceInput: e.target.value} : v)} dir="ltr" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2" />
+                    <button type="submit" disabled={savingProduct} className="rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white disabled:opacity-50">{savingProduct ? 'در حال ذخیره…' : 'ذخیره تغییرات'}</button>
+                  </form>
+                )}
 
                 {selectedProdId && inventory && (
                   <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-5 text-xs">
