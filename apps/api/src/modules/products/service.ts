@@ -333,6 +333,7 @@ export async function attachPrivateAssetToProduct(
     filename: string;
     mimeType: string;
     contentBase64: string;
+    isPublicPreview?: boolean;
   },
   req: Request,
 ) {
@@ -372,7 +373,7 @@ export async function attachPrivateAssetToProduct(
       sha256: stored.sha256,
       storageDriver: stored.storageDriver,
       storageKey: stored.storageKey,
-      isPublicPreview: false,
+      isPublicPreview: Boolean(fileInput.isPublicPreview),
       scanStatus: scanOutcome.status,
       scanEngine: scanOutcome.engine,
       scanSummary: scanOutcome.summary,
