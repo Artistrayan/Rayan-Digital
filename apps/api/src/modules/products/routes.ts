@@ -362,4 +362,326 @@ productsRouter.post('/', requireAuth, async (req: ApiRequest, res, next) => {
       parsed,
       req,
     );
-    
+    sendSuccess(res, { product: created }, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+productsRouter.patch('/:id', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const productId = Number(req.params.id);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه محصول نامعتبر است.');
+    }
+
+    const [existing] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
+    if (!existing) {
+      throw new AppError(404, 'PRODUCT_NOT_FOUND', 'محصول یافت نشد.');
+    }
+
+    const isAdmin = req.auth!.permissions.includes('admin:products_review');
+    if (!isAdmin) {
+      const [seller] = await db
+        .select()
+        .from(sellers)
+        .where(eq(sellers.userId, req.auth!.user.id))
+        .limit(1);
+      if (!seller || existing.sellerId !== seller.id) {
+        throw new AppError(403, 'FORBIDDEN', 'شما مجوز ویرایش این محصول را ندارید.');
+      }
+    }
+
+    const parsed = updateProductSchema.parse(req.body);
+    const effectiveCurrency = parsed.priceCurrencyCode ?? existing.priceCurrencyCode;
+    if (
+      (parsed.priceAmountMinor !== undefined || parsed.priceCurrencyCode !== undefined || parsed.compareAtPriceAmountMinor !== undefined) &&
+      effectiveCurrency !== 'IRR' && effectiveCurrency !== 'USD'
+    ) {
+      throw new AppError(400, 'PRODUCT_CURRENCY_UNSUPPORTED', 'واحد قیمت محصول باید IRR یا USD باشد.');
+    }
+    const effectivePrice = parsed.priceAmountMinor ?? existing.priceAmountMinor;
+    const effectiveCompareAt =
+      parsed.compareAtPriceAmountMinor !== undefined
+        ? parsed.compareAtPriceAmountMinor
+        : existing.compareAtPriceAmountMinor;
+    if (effectiveCompareAt !== null && effectiveCompareAt !== undefined && effectiveCompareAt <= effectivePrice) {
+      throw new AppError(400, 'INVALID_COMPARE_AT_PRICE', 'قیمت قبل از تخفیف باید بیشتر از قیمت فروش باشد.');
+    }
+
+    let nextAttributes = existing.attributes;
+    if (parsed.attributes) {
+      const targetCatId = parsed.categoryId ?? existing.categoryId;
+      const catAttrs = await db
+        .select()
+        .from(categoryAttributes)
+        .where(eq(categoryAttributes.categoryId, targetCatId));
+      const check = validateProductAttributesAgainstSchema(parsed.attributes, catAttrs);
+      if (!check.valid) {
+        throw new AppError(400, 'INVALID_PRODUCT_ATTRIBUTES', 'ویژگی‌های محصول نامعتبر هستند.', check.errors);
+      }
+      nextAttributes = check.sanitized;
+    }
+
+    const [updated] = await db
+      .update(products)
+      .set({
+        ...(parsed.title !== undefined ? { title: parsed.title } : {}),
+        ...(parsed.slug !== undefined ? { slug: parsed.slug } : {}),
+        ...(parsed.summary !== undefined ? { summary: parsed.summary } : {}),
+        ...(parsed.description !== undefined ? { description: parsed.description } : {}),
+        ...((parsed.priceAmountMinor !== undefined || parsed.priceCurrencyCode !== undefined) ? {
+          priceIrr: effectiveCurrency === 'IRR' ? effectivePrice : 0,
+          priceAmountMinor: effectivePrice,
+          priceCurrencyCode: effectiveCurrency,
+        } : {}),
+        ...((parsed.compareAtPriceAmountMinor !== undefined || parsed.priceCurrencyCode !== undefined) ? {
+          compareAtPriceIrr: effectiveCurrency === 'IRR' ? (effectiveCompareAt ?? null) : null,
+          ...(parsed.compareAtPriceAmountMinor !== undefined ? { compareAtPriceAmountMinor: parsed.compareAtPriceAmountMinor } : {}),
+        } : {}),
+        ...(parsed.categoryId !== undefined ? { categoryId: parsed.categoryId } : {}),
+        ...(parsed.productType !== undefined ? { productType: parsed.productType } : {}),
+        ...(parsed.deliveryType !== undefined ? { deliveryType: parsed.deliveryType } : {}),
+        ...(parsed.manualInstructions !== undefined ? { manualInstructions: parsed.manualInstructions } : {}),
+        attributes: nextAttributes,
+        updatedAt: new Date(),
+      })
+      .where(eq(products.id, productId))
+      .returning();
+
+    const sellerEditedApprovedProduct = !isAdmin && existing.status === 'approved';
+    if (sellerEditedApprovedProduct) {
+      const [reviewQueued] = await db.update(products)
+        .set({ status: 'pending_review', reviewNote: null, reviewedBy: null, reviewedAt: null, updatedAt: new Date() })
+        .where(eq(products.id, productId))
+        .returning();
+      if (reviewQueued) Object.assign(updated, reviewQueued);
+    }
+
+    await recordAuditLog({
+      actorUserId: req.auth!.user.id,
+      action: 'product.updated',
+      targetType: 'product',
+      targetId: productId,
+      metadata: { changedFields: Object.keys(parsed), sentBackForReview: sellerEditedApprovedProduct },
+      req,
+    });
+    const { autoPayloadTemplate: _hidden, ...safeUpdated } = updated;
+    sendSuccess(res, { product: safeUpdated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+productsRouter.delete('/:id', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const productId = Number(req.params.id);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه محصول نامعتبر است.');
+    }
+    const [existing] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
+    if (!existing) throw new AppError(404, 'PRODUCT_NOT_FOUND', 'محصول یافت نشد.');
+
+    const isAdmin = req.auth!.permissions.includes('admin:products_review');
+    if (!isAdmin) {
+      const [seller] = await db.select({ id: sellers.id }).from(sellers)
+        .where(eq(sellers.userId, req.auth!.user.id)).limit(1);
+      if (!seller || existing.sellerId !== seller.id) {
+        throw new AppError(403, 'FORBIDDEN', 'شما مجوز حذف این محصول را ندارید.');
+      }
+    }
+
+    // Archive instead of hard-delete: preserve order history, financial snapshots, and delivery evidence.
+    await db.update(products)
+      .set({ status: 'archived', updatedAt: new Date() })
+      .where(eq(products.id, productId));
+
+    await recordAuditLog({
+      actorUserId: req.auth!.user.id,
+      action: 'product.archived',
+      targetType: 'product',
+      targetId: productId,
+      metadata: { previousStatus: existing.status, mode: 'soft_archive' },
+      req,
+    });
+    sendSuccess(res, { productId, status: 'archived' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+productsRouter.patch(
+  '/:id/review',
+  requireAuth,
+  requirePermission('admin:products_review'),
+  async (req: ApiRequest, res, next) => {
+    try {
+      const productId = Number(req.params.id);
+      if (!Number.isInteger(productId) || productId <= 0) {
+        throw new AppError(400, 'INVALID_ID', 'شناسه محصول نامعتبر است.');
+      }
+      const parsed = adminReviewProductSchema.parse(req.body);
+
+      const [updated] = await db
+        .update(products)
+        .set({
+          status: parsed.status,
+          reviewNote: parsed.reviewNote ?? null,
+          reviewedBy: req.auth!.user.id,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(products.id, productId))
+        .returning();
+
+      if (!updated) {
+        throw new AppError(404, 'PRODUCT_NOT_FOUND', 'محصول یافت نشد.');
+      }
+
+      await recordAuditLog({
+        actorUserId: req.auth!.user.id,
+        action: 'product.reviewed',
+        targetType: 'product',
+        targetId: productId,
+        metadata: { status: parsed.status, reviewNote: parsed.reviewNote },
+        req,
+      });
+
+      if (updated.sellerId) {
+        const [seller] = await db
+          .select({ userId: sellers.userId })
+          .from(sellers)
+          .where(eq(sellers.id, updated.sellerId))
+          .limit(1);
+        if (seller) {
+          await createUserNotification({
+            userId: seller.userId,
+            eventType: 'product.reviewed',
+            title: `نتیجه بررسی محصول «${updated.title}»`,
+            body: `وضعیت جدید محصول: ${parsed.status}${parsed.reviewNote ? ` — یادداشت مدیر: ${parsed.reviewNote}` : ''}`,
+            category: 'seller',
+            metadata: { productId: updated.id, status: parsed.status },
+          });
+        }
+      }
+
+      const { autoPayloadTemplate: _hidden, ...safeUpdated } = updated;
+      sendSuccess(res, { product: safeUpdated });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+productsRouter.post('/:id/license-keys', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const productId = Number(req.params.id);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه محصول نامعتبر است.');
+    }
+    const parsed = addLicenseKeysSchema.parse(req.body);
+    const data = await addLicenseKeysToProduct(
+      productId,
+      req.auth!.user.id,
+      req.auth!.permissions,
+      parsed.keys,
+      req,
+    );
+    sendSuccess(res, data, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+productsRouter.post('/:id/assets', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const productId = Number(req.params.id);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه محصول نامعتبر است.');
+    }
+    const parsed = uploadAssetSchema.parse(req.body);
+    const asset = await attachPrivateAssetToProduct(
+      productId,
+      req.auth!.user.id,
+      req.auth!.permissions,
+      parsed,
+      req,
+    );
+    sendSuccess(res, { asset }, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+productsRouter.get('/:id/inventory', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const productId = Number(req.params.id);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه محصول نامعتبر است.');
+    }
+
+    const [product] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
+    if (!product) {
+      throw new AppError(404, 'PRODUCT_NOT_FOUND', 'محصول یافت نشد.');
+    }
+
+    const isAdmin = req.auth!.permissions.includes('admin:products_review');
+    if (!isAdmin) {
+      const [seller] = await db
+        .select({ id: sellers.id })
+        .from(sellers)
+        .where(eq(sellers.userId, req.auth!.user.id))
+        .limit(1);
+      if (!seller || product.sellerId !== seller.id) {
+        throw new AppError(403, 'FORBIDDEN', 'شما مجوز مشاهده موجودی این محصول را ندارید.');
+      }
+    }
+
+    const assets = await db
+      .select({
+        id: productAssets.id,
+        originalFilename: productAssets.originalFilename,
+        mimeType: productAssets.mimeType,
+        sizeBytes: productAssets.sizeBytes,
+        sha256: productAssets.sha256,
+        storageDriver: productAssets.storageDriver,
+        scanStatus: productAssets.scanStatus,
+        scanEngine: productAssets.scanEngine,
+        scanSummary: productAssets.scanSummary,
+        scannedAt: productAssets.scannedAt,
+        quarantinedAt: productAssets.quarantinedAt,
+        createdAt: productAssets.createdAt,
+      })
+      .from(productAssets)
+      .where(eq(productAssets.productId, productId))
+      .orderBy(desc(productAssets.createdAt));
+
+    const keyCounts = await db
+      .select({
+        status: licenseKeys.status,
+        count: sql<string>`count(*)`,
+      })
+      .from(licenseKeys)
+      .where(eq(licenseKeys.productId, productId))
+      .groupBy(licenseKeys.status);
+
+    const licenseSummary = {
+      available: 0,
+      reserved: 0,
+      allocated: 0,
+    };
+    for (const row of keyCounts) {
+      if (row.status === 'available') licenseSummary.available = Number(row.count);
+      if (row.status === 'reserved') licenseSummary.reserved = Number(row.count);
+      if (row.status === 'allocated') licenseSummary.allocated = Number(row.count);
+    }
+
+    sendSuccess(res, {
+      productId,
+      assets,
+      licenseSummary,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
