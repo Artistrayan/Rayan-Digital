@@ -135,7 +135,7 @@ export function SellerPortalView({
   const [productType, setProductType] = useState<ProductType>('software');
   const [deliveryType, setDeliveryType] = useState<DeliveryType>('auto_file');
   const priceCurrencyCode: 'USD' = 'USD';
-  const [priceInput, setPriceInput] = useState('19.99');
+  const [priceInput, setPriceInput] = useState('0');
   const [dynAttrs, setDynAttrs] = useState<Record<string, unknown>>({});
 
   // Product Inventory (License Keys + Private File Upload)
@@ -253,7 +253,7 @@ export function SellerPortalView({
           productType,
           deliveryType,
           priceCurrencyCode,
-          priceAmountMinor: Math.round(Number(priceInput) * 100),
+          priceAmountMinor: Math.round(Number(priceInput || '0') * 100),
           attributes: dynAttrs,
           submitForReview: true,
         }),
@@ -532,7 +532,7 @@ export function SellerPortalView({
                         ))}
                       </select>
                       <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700">واحد قیمت‌گذاری: USD</div>
-                      <input type="number" required min={0.01} step={0.01} value={priceInput} onChange={(e) => setPriceInput(e.target.value)} placeholder="Price in USD" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                      <div className="space-y-1"><label className="block text-xs font-semibold text-slate-700">قیمت فروش (USD)</label><input type="number" required min={0} step={0.01} value={priceInput} onChange={(e) => setPriceInput(e.target.value)} placeholder="0.00" dir="ltr" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /><p className="text-[11px] leading-5 text-slate-500">برای محصول رایگان عدد ۰ وارد کنید. مبلغ صفر بدون جایگزینی با قیمت پیش‌فرض ثبت می‌شود.</p></div>
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <input type="text" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="عنوان محصول" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
