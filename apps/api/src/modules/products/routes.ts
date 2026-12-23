@@ -424,6 +424,7 @@ productsRouter.patch('/:id', requireAuth, async (req: ApiRequest, res, next) => 
       .update(products)
       .set({
         ...(parsed.title !== undefined ? { title: parsed.title } : {}),
+        ...(parsed.slug !== undefined ? { slug: parsed.slug } : {}),
         ...(parsed.summary !== undefined ? { summary: parsed.summary } : {}),
         ...(parsed.description !== undefined ? { description: parsed.description } : {}),
         ...((parsed.priceAmountMinor !== undefined || parsed.priceCurrencyCode !== undefined) ? {
@@ -445,8 +446,62 @@ productsRouter.patch('/:id', requireAuth, async (req: ApiRequest, res, next) => 
       .where(eq(products.id, productId))
       .returning();
 
+    const sellerEditedApprovedProduct = !isAdmin && existing.status === 'approved';
+    if (sellerEditedApprovedProduct) {
+      const [reviewQueued] = await db.update(products)
+        .set({ status: 'pending_review', reviewNote: null, reviewedBy: null, reviewedAt: null, updatedAt: new Date() })
+        .where(eq(products.id, productId))
+        .returning();
+      if (reviewQueued) Object.assign(updated, reviewQueued);
+    }
+
+    await recordAuditLog({
+      actorUserId: req.auth!.user.id,
+      action: 'product.updated',
+      targetType: 'product',
+      targetId: productId,
+      metadata: { changedFields: Object.keys(parsed), sentBackForReview: sellerEditedApprovedProduct },
+      req,
+    });
     const { autoPayloadTemplate: _hidden, ...safeUpdated } = updated;
     sendSuccess(res, { product: safeUpdated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+productsRouter.delete('/:id', requireAuth, async (req: ApiRequest, res, next) => {
+  try {
+    const productId = Number(req.params.id);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      throw new AppError(400, 'INVALID_ID', 'شناسه محصول نامعتبر است.');
+    }
+    const [existing] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
+    if (!existing) throw new AppError(404, 'PRODUCT_NOT_FOUND', 'محصول یافت نشد.');
+
+    const isAdmin = req.auth!.permissions.includes('admin:products_review');
+    if (!isAdmin) {
+      const [seller] = await db.select({ id: sellers.id }).from(sellers)
+        .where(eq(sellers.userId, req.auth!.user.id)).limit(1);
+      if (!seller || existing.sellerId !== seller.id) {
+        throw new AppError(403, 'FORBIDDEN', 'شما مجوز حذف این محصول را ندارید.');
+      }
+    }
+
+    // Archive instead of hard-delete: preserve order history, financial snapshots, and delivery evidence.
+    await db.update(products)
+      .set({ status: 'archived', updatedAt: new Date() })
+      .where(eq(products.id, productId));
+
+    await recordAuditLog({
+      actorUserId: req.auth!.user.id,
+      action: 'product.archived',
+      targetType: 'product',
+      targetId: productId,
+      metadata: { previousStatus: existing.status, mode: 'soft_archive' },
+      req,
+    });
+    sendSuccess(res, { productId, status: 'archived' });
   } catch (err) {
     next(err);
   }
