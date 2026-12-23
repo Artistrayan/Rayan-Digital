@@ -102,15 +102,15 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-slate-900">
+    <div className="min-h-screen overflow-x-hidden bg-[#f3f5fa] text-slate-900">
       {/* Strict 3-Zone Top Bar */}
-      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-6 py-4">
+      <header className="market-header sticky top-0 z-40 border-b border-white/10 bg-[#101827] text-white shadow-xl shadow-slate-950/10">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:gap-6 sm:px-6">
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
-              className="rounded-lg p-1.5 text-slate-700 hover:bg-slate-100 md:hidden"
+              className="rounded-xl border border-white/15 p-2 text-slate-200 transition hover:bg-white/10 md:hidden"
               aria-label="منو"
             >
               {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -118,29 +118,29 @@ export default function App() {
             <button
               type="button"
               onClick={() => selectTab('store')}
-              className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+              className="flex items-center gap-2.5 text-base font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 sm:text-lg"
             >
-              Rayan Digital Market
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 to-amber-600 text-sm font-black text-slate-950 shadow-lg shadow-amber-500/20">R</span><span>Rayan <span className="text-amber-300">Digital</span> Market</span>
             </button>
           </div>
 
-          <nav className="hidden items-center gap-6 text-sm font-medium text-slate-600 md:flex">
-            <button type="button" onClick={() => selectTab('store')} className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${activeTab === 'store' ? 'text-slate-900 underline underline-offset-8' : ''}`}>
+          <nav className="hidden items-center gap-1 rounded-2xl border border-white/10 bg-white/5 p-1 text-sm font-medium text-slate-300 md:flex">
+            <button type="button" onClick={() => selectTab('store')} className={`rounded-xl px-3 py-2 transition-all whitespace-nowrap shrink-0 hover:bg-white/10 hover:text-white ${activeTab === 'store' ? 'bg-amber-400/15 text-amber-200 shadow-inner' : 'text-slate-300'}`}>
               فروشگاه
             </button>
-            <button type="button" onClick={() => selectTab('orders')} className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${activeTab === 'orders' ? 'text-slate-900 underline underline-offset-8' : ''}`}>
+            <button type="button" onClick={() => selectTab('orders')} className={`rounded-xl px-3 py-2 transition-all whitespace-nowrap shrink-0 hover:bg-white/10 hover:text-white ${activeTab === 'orders' ? 'bg-amber-400/15 text-amber-200 shadow-inner' : 'text-slate-300'}`}>
               سفارش‌ها
             </button>
-            <button type="button" onClick={() => selectTab('seller')} className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${activeTab === 'seller' ? 'text-slate-900 underline underline-offset-8' : ''}`}>
+            <button type="button" onClick={() => selectTab('seller')} className={`rounded-xl px-3 py-2 transition-all whitespace-nowrap shrink-0 hover:bg-white/10 hover:text-white ${activeTab === 'seller' ? 'bg-amber-400/15 text-amber-200 shadow-inner' : 'text-slate-300'}`}>
               پنل فروشندگان
             </button>
-            <button type="button" onClick={() => selectTab('rules')} className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${activeTab === 'rules' ? 'text-slate-900 underline underline-offset-8' : ''}`}>
+            <button type="button" onClick={() => selectTab('rules')} className={`rounded-xl px-3 py-2 transition-all whitespace-nowrap shrink-0 hover:bg-white/10 hover:text-white ${activeTab === 'rules' ? 'bg-amber-400/15 text-amber-200 shadow-inner' : 'text-slate-300'}`}>
               قوانین بازار
             </button>
-            <button type="button" onClick={() => selectTab('admin')} className={`transition-colors hover:text-slate-900 whitespace-nowrap shrink-0 ${activeTab === 'admin' ? 'text-slate-900 underline underline-offset-8' : ''}`}>
+            <button type="button" onClick={() => selectTab('admin')} className={`rounded-xl px-3 py-2 transition-all whitespace-nowrap shrink-0 hover:bg-white/10 hover:text-white ${activeTab === 'admin' ? 'bg-amber-400/15 text-amber-200 shadow-inner' : 'text-slate-300'}`}>
               مدیریت
             </button>
-            <button type="button" onClick={() => setCartDrawerOpen(true)} className="flex items-center gap-1.5 transition-colors hover:text-slate-900 whitespace-nowrap shrink-0">
+            <button type="button" onClick={() => setCartDrawerOpen(true)} className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-slate-200 transition-colors hover:bg-white/10 hover:text-amber-200 whitespace-nowrap shrink-0">
               <ShoppingBag className="h-4 w-4" />
               <span>سبد ({cartCount.toLocaleString('fa-IR')})</span>
             </button>
@@ -151,12 +151,12 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setNotificationsOpen(true)}
-                className="relative rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50"
+                className="relative rounded-xl border border-white/15 bg-white/5 p-2.5 text-slate-200 transition hover:bg-white/10"
                 aria-label="اعلان‌ها"
               >
                 <Bell className="h-4 w-4" />
                 {unreadNotifications > 0 && (
-                  <span className="font-mono-num absolute -top-1 -left-1 h-4 min-w-4 rounded-full bg-slate-900 px-1 text-center text-[10px] leading-4 text-white">
+                  <span className="font-mono-num absolute -top-1 -left-1 h-4 min-w-4 rounded-full bg-amber-400 px-1 text-center text-[10px] leading-4 text-slate-950">
                     {unreadNotifications}
                   </span>
                 )}
@@ -165,7 +165,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
-              className="flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="flex items-center gap-2 rounded-xl bg-gradient-to-l from-amber-400 to-amber-300 px-3.5 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/15 transition hover:-translate-y-0.5 hover:shadow-amber-500/25 whitespace-nowrap shrink-0 sm:px-4"
             >
               <User className="h-3.5 w-3.5" />
               <span>{session ? session.user.fullName : 'ورود / ثبت‌نام'}</span>
@@ -174,9 +174,9 @@ export default function App() {
         </div>
 
         {mobileMenuOpen && (
-          <div className="border-t border-slate-100 bg-white px-6 py-3 md:hidden">
-            <div className="flex flex-col gap-3 text-sm font-medium text-slate-700">
-              <button type="button" onClick={() => selectTab('store')} className="text-right">فروشگاه</button>
+          <div className="border-t border-white/10 bg-[#172235] px-5 py-4 md:hidden">
+            <div className="flex flex-col gap-1 text-sm font-medium text-slate-200">
+              <button type="button" onClick={() => selectTab('store')} className="rounded-lg px-3 py-2.5 text-right transition hover:bg-white/10 hover:text-amber-200">فروشگاه</button>
               <button type="button" onClick={() => selectTab('orders')} className="text-right">سفارش‌ها</button>
               <button type="button" onClick={() => selectTab('seller')} className="text-right">پنل فروشندگان</button>
               <button type="button" onClick={() => selectTab('rules')} className="text-right">قوانین بازار</button>
@@ -196,7 +196,7 @@ export default function App() {
         )}
       </header>
 
-      <main className="mx-auto max-w-7xl px-6 py-10 space-y-6">
+      <main className="market-main relative mx-auto min-h-[72vh] max-w-7xl px-4 py-6 sm:px-6 sm:py-9 lg:px-8">
         {bannerMessage && (
           <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-800">
             <span>{bannerMessage}</span>
@@ -221,8 +221,8 @@ export default function App() {
         {activeTab === 'rules' && <MarketplaceRulesView />}
       </main>
 
-      <footer className="mt-16 border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-6 text-xs text-slate-500">
+      <footer className="market-footer mt-16 border-t border-white/10 bg-[#101827] text-slate-300">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-7 text-xs text-slate-400 sm:px-6">
           <span>Rayan Digital Market — هسته بازار محصولات دیجیتال</span>
           <button type="button" onClick={() => selectTab('rules')} className="hover:text-slate-900">قوانین خرید، فروش و رسیدگی به اختلافات</button>
           <a href="/api/v1/openapi.json" target="_blank" rel="noreferrer" className="hover:text-slate-900">
