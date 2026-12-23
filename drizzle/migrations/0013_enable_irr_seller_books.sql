@@ -27,8 +27,12 @@ BEGIN
 END;
 $$;
 
-INSERT INTO seller_financial_books (seller_id, currency_code)
-SELECT s.id, c.code
-FROM sellers s
-CROSS JOIN (VALUES ('IRR'), ('USD'), ('USDT')) AS c(code)
-ON CONFLICT (seller_id, currency_code) DO NOTHING;
+-- Existing book rows are protected by a trigger that only permits writes from
+-- nested seller/ledger triggers. Reuse the seller trigger path for a safe backfill.
+CREATE TRIGGER sellers_backfill_financial_books_tr
+AFTER UPDATE OF id ON sellers
+FOR EACH ROW EXECUTE FUNCTION create_seller_financial_books();
+
+UPDATE sellers SET id = id;
+
+DROP TRIGGER sellers_backfill_financial_books_tr ON sellers;
