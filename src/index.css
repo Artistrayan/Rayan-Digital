@@ -3,12 +3,79 @@
 @layer base {
   html {
     font-family: "Vazirmatn", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-    background-color: #fafafa;
-    color: #0f172a;
+    background-color: #f3f5fa;
+    color: #172033;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    min-width: 320px;
+    min-height: 100vh;
+    margin: 0;
+    background:
+      radial-gradient(ellipse at 8% 0%, rgba(245, 190, 75, .10), transparent 30rem),
+      radial-gradient(ellipse at 100% 20%, rgba(83, 106, 154, .08), transparent 34rem),
+      #f3f5fa;
+  }
+
+  button, input, textarea, select {
+    font: inherit;
+  }
+
+  button {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  textarea,
+  select {
+    border-radius: .8rem;
+    transition: border-color .18s ease, box-shadow .18s ease, background-color .18s ease;
+  }
+
+  input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-visible {
+    outline: 2px solid rgba(202, 151, 48, .72);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    color: #101827;
+    background: rgba(245, 190, 75, .42);
   }
 
   .font-mono-num {
     font-family: "JetBrains Mono", "Vazirmatn", monospace;
     font-variant-numeric: tabular-nums;
+  }
+}
+
+.market-header {
+  background-image: linear-gradient(110deg, #0d1523 0%, #172338 58%, #202b40 100%);
+}
+
+.market-main::before {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  right: 2%;
+  left: 2%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(202, 151, 48, .5), transparent);
+  content: "";
+  pointer-events: none;
+}
+
+.market-main > * {
+  position: relative;
+}
+
+.market-footer {
+  background-image: linear-gradient(110deg, #0d1523 0%, #172338 100%);
+}
+
+@media (max-width: 640px) {
+  .market-main {
+    padding-top: 1.25rem;
   }
 }
