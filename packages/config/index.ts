@@ -50,6 +50,7 @@ export const appConfig = {
   payment: {
     provider: process.env['PAYMENT_GATEWAY_PROVIDER'] || '',
     merchantId: process.env['PAYMENT_MERCHANT_ID'] || '',
+    paypingApiToken: process.env['PAYPING_API_TOKEN'] || '',
     callbackBaseUrl: process.env['PAYMENT_CALLBACK_BASE_URL'] || process.env['APP_URL'] || 'http://localhost:3000',
   },
   smtp: {

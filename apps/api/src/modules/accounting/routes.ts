@@ -107,7 +107,7 @@ accountingRouter.get('/company-summary', ...adminRead, async (_req, res, next) =
       LEFT JOIN accounting_journal_lines l ON l.account_id = a.id
       LEFT JOIN accounting_journals j ON j.id = l.journal_id AND j.status = 'posted'
       WHERE a.account_code IN ('1110', '2000', '2020', '4000', '4010')
-        AND a.currency_code IN ('USD', 'USDT')
+        AND a.currency_code IN ('IRR', 'USD', 'USDT')
       GROUP BY a.currency_code
       ORDER BY a.currency_code
     `);
@@ -124,8 +124,8 @@ accountingRouter.get('/seller-books/:sellerId/entries', ...adminRead, async (req
       throw new AppError(400, 'INVALID_SELLER_ID', 'شناسه فروشنده معتبر نیست.');
     }
     const currencyCode = String(req.query.currencyCode ?? '');
-    if (currencyCode !== 'USD' && currencyCode !== 'USDT') {
-      throw new AppError(400, 'INVALID_CURRENCY', 'ارز دفتر باید USD یا USDT باشد.');
+    if (currencyCode !== 'IRR' && currencyCode !== 'USD' && currencyCode !== 'USDT') {
+      throw new AppError(400, 'INVALID_CURRENCY', 'ارز دفتر باید IRR، USD یا USDT باشد.');
     }
     const result = await db.execute(sql`
       SELECT e.id, e.entry_type AS "entryType", e.direction,

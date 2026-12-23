@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { LedgerTx } from '../ledger/service.ts';
 import { AppError } from '../../core/errors.ts';
 
-export type FinancialCurrency = 'USD' | 'USDT';
+export type FinancialCurrency = 'IRR' | 'USD' | 'USDT';
 
 type JournalLineInput = {
   accountCode: string;

@@ -247,6 +247,7 @@ paymentsRouter.post(
       const verification = await adapter.verifyPayment({
         authority: row.transaction.authority,
         amountIrr: row.transaction.amountIrr,
+        referenceId: row.transaction.referenceId,
       });
 
       if (!verification.verified) {
@@ -329,8 +330,10 @@ paymentsRouter.get('/provider-status', (_req, res) => {
     provider: adapter.providerName,
     configured: adapter.isConfigured(),
     providerConfigured: adapter.isConfigured(),
-    checkoutEnabled: false,
-    disabledReason: 'IRR_CHECKOUT_DISABLED_USDT_ESCROW_NOT_CONFIGURED',
+    checkoutEnabled: adapter.providerName === 'payping' && adapter.isConfigured(),
+    disabledReason: adapter.providerName === 'payping' && adapter.isConfigured()
+      ? null
+      : 'IRR_GATEWAY_NOT_CONFIGURED',
   });
 });
 
@@ -358,12 +361,8 @@ paymentsRouter.post('/initiate', requireAuth, async (req: ApiRequest, res, next)
       if (!order) {
         throw new AppError(404, 'ORDER_NOT_FOUND', 'سفارش یافت نشد.');
       }
-      if (order.currencyCode === 'IRR') {
-        throw new AppError(
-          503,
-          'IRR_CHECKOUT_DISABLED',
-          'پرداخت ریالی در سیاست فعلی بازار غیرفعال است؛ هیچ نشست پرداخت بانکی جدیدی ایجاد نمی‌شود.',
-        );
+      if (order.currencyCode === 'IRR' && (adapter.providerName !== 'payping' || !adapter.isConfigured())) {
+        throw new AppError(503, 'PAYPING_NOT_CONFIGURED', 'برای سفارش ریالی باید درگاه پی‌پینگ با توکن معتبر پیکربندی شود.');
       }
       if (order.currencyCode === 'USD') {
         throw new AppError(
@@ -446,6 +445,7 @@ paymentsRouter.post('/initiate', requireAuth, async (req: ApiRequest, res, next)
         callbackUrl,
         description: `پرداخت سفارش ${reservation.order.orderNumber} در Rayan Digital Market`,
         buyerEmail: req.auth!.user.email,
+        buyerName: req.auth!.user.fullName,
         buyerPhone: req.auth!.user.phone,
       });
     } catch (gatewayError) {
@@ -519,7 +519,28 @@ paymentsRouter.post('/initiate', requireAuth, async (req: ApiRequest, res, next)
 
 paymentsRouter.post('/callback', async (req, res, next) => {
   try {
-    const parsed = paymentCallbackSchema.parse(req.body);
+    const callbackAdapter = getPaymentProviderAdapter();
+    let callbackBody: Record<string, unknown> = req.body && typeof req.body === 'object'
+      ? req.body as Record<string, unknown> : {};
+    if (callbackAdapter.providerName === 'payping') {
+      let data: Record<string, unknown> = {};
+      try {
+        const rawData = callbackBody.data;
+        data = typeof rawData === 'string'
+          ? JSON.parse(rawData) as Record<string, unknown>
+          : rawData && typeof rawData === 'object' ? rawData as Record<string, unknown> : {};
+      } catch {
+        throw new AppError(400, 'PAYPING_CALLBACK_INVALID', 'داده بازگشت پی‌پینگ قابل پردازش نیست.');
+      }
+      callbackBody = {
+        authority: String(data.paymentCode ?? ''),
+        referenceId: String(data.paymentRefId ?? ''),
+        status: Number(callbackBody.status) === 1 ? 'OK' : 'FAILED',
+        amountToman: data.amount,
+        clientRefId: data.clientRefId,
+      };
+    }
+    const parsed = paymentCallbackSchema.parse(callbackBody);
     const [txRecord] = await db
       .select()
       .from(paymentTransactions)
@@ -528,6 +549,19 @@ paymentsRouter.post('/callback', async (req, res, next) => {
 
     if (!txRecord) {
       throw new AppError(404, 'PAYMENT_TX_NOT_FOUND', 'تراکنش پرداخت یافت نشد.');
+    }
+    if (txRecord.provider === 'payping') {
+      const [order] = await db.select().from(orders).where(eq(orders.id, txRecord.orderId)).limit(1);
+      const amountToman = Number(callbackBody.amountToman);
+      if (!order || order.currencyCode !== 'IRR' || String(callbackBody.clientRefId ?? '') !== order.orderNumber) {
+        throw new AppError(409, 'PAYPING_ORDER_REFERENCE_MISMATCH', 'شناسه سفارش بازگشتی از پی‌پینگ با سفارش ثبت‌شده مطابقت ندارد.');
+      }
+      if (!Number.isSafeInteger(amountToman) || amountToman <= 0 || amountToman * 10 !== txRecord.amountIrr) {
+        throw new AppError(409, 'PAYPING_AMOUNT_MISMATCH', 'مبلغ اعلام‌شده از پی‌پینگ با مبلغ ریالی سفارش مطابقت ندارد.');
+      }
+      await db.update(paymentTransactions)
+        .set({ referenceId: parsed.referenceId || null, updatedAt: new Date() })
+        .where(eq(paymentTransactions.id, txRecord.id));
     }
 
     if (txRecord.status === 'verified') {
@@ -559,6 +593,7 @@ paymentsRouter.post('/callback', async (req, res, next) => {
     const verifyRes = await getPaymentProviderAdapter().verifyPayment({
       authority: txRecord.authority,
       amountIrr: txRecord.amountIrr,
+      referenceId: parsed.referenceId || null,
     });
 
     if (!verifyRes.verified) {

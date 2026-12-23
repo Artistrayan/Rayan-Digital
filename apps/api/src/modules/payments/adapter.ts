@@ -8,6 +8,7 @@ export interface GatewayInitiateRequest {
   callbackUrl: string;
   description: string;
   buyerEmail: string;
+  buyerName: string;
   buyerPhone?: string | null;
 }
 
@@ -21,6 +22,7 @@ export interface GatewayInitiateResult {
 export interface GatewayVerifyRequest {
   authority: string;
   amountIrr: number;
+  referenceId?: string | null;
 }
 
 export interface GatewayVerifyResult {
@@ -135,6 +137,88 @@ class ZarinpalPaymentAdapter implements PaymentProviderAdapter {
   }
 }
 
+class PayPingPaymentAdapter implements PaymentProviderAdapter {
+  public readonly providerName = 'payping';
+  private readonly token: string;
+  private readonly baseUrl = 'https://api.payping.ir/v3/pay';
+
+  constructor(token: string) { this.token = token; }
+
+  public isConfigured(): boolean { return this.token.trim().length > 20; }
+
+  public async initiatePayment(input: GatewayInitiateRequest): Promise<GatewayInitiateResult> {
+    if (!this.isConfigured()) throw new AppError(503, 'PAYPING_NOT_CONFIGURED', 'توکن درگاه پی‌پینگ تنظیم نشده است.');
+    if (!Number.isSafeInteger(input.amountIrr) || input.amountIrr <= 0 || input.amountIrr % 10 !== 0) {
+      throw new AppError(400, 'PAYPING_AMOUNT_NOT_TOMAN_ALIGNED', 'مبلغ ریالی سفارش باید بدون اعشار تومان باشد؛ مبلغ باید مضربی از ۱۰ ریال باشد.');
+    }
+    if (!input.buyerName.trim() || !(input.buyerPhone || input.buyerEmail).trim()) {
+      throw new AppError(422, 'PAYPING_PAYER_IDENTITY_REQUIRED', 'برای پرداخت پی‌پینگ نام و شماره تماس یا ایمیل معتبر خریدار لازم است.');
+    }
+    const amountToman = input.amountIrr / 10;
+    const response = await fetch(this.baseUrl, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        authorization: `Bearer ${this.token}`,
+        'cache-control': 'no-cache',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        amount: amountToman,
+        returnUrl: input.callbackUrl,
+        payerIdentity: input.buyerPhone || input.buyerEmail,
+        payerName: input.buyerName,
+        description: input.description,
+        clientRefId: String(input.orderNumber),
+      }),
+    });
+    const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+    const paymentCode = typeof payload.paymentCode === 'string' || typeof payload.paymentCode === 'number'
+      ? String(payload.paymentCode) : '';
+    const redirectUrl = typeof payload.url === 'string' ? payload.url : '';
+    if (!response.ok || !paymentCode || !/^https:\/\//i.test(redirectUrl)) {
+      throw new AppError(502, 'PAYPING_INITIATE_FAILED', 'درگاه پی‌پینگ نتوانست نشست پرداخت معتبر ایجاد کند.');
+    }
+    return { provider: this.providerName, authority: paymentCode, redirectUrl, rawResponse: { paymentCode, amount: amountToman } };
+  }
+
+  public async verifyPayment(input: GatewayVerifyRequest): Promise<GatewayVerifyResult> {
+    if (!this.isConfigured()) throw new AppError(503, 'PAYPING_NOT_CONFIGURED', 'توکن درگاه پی‌پینگ تنظیم نشده است.');
+    if (!input.referenceId?.trim()) {
+      return { verified: false, rawResponse: { reason: 'PAYPING_PAYMENT_REF_ID_MISSING' } };
+    }
+    if (!Number.isSafeInteger(input.amountIrr) || input.amountIrr <= 0 || input.amountIrr % 10 !== 0) {
+      throw new AppError(400, 'PAYPING_AMOUNT_INVALID', 'مبلغ ریالی سفارش برای تطبیق با درگاه معتبر نیست.');
+    }
+    const amountToman = input.amountIrr / 10;
+    const response = await fetch(`${this.baseUrl}/verify`, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        authorization: `Bearer ${this.token}`,
+        'cache-control': 'no-cache',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ paymentRefId: input.referenceId, paymentCode: input.authority, amount: amountToman }),
+    });
+    const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+    const metaData = payload.metaData && typeof payload.metaData === 'object'
+      ? payload.metaData as Record<string, unknown> : {};
+    const alreadyVerified = response.status === 409 && Number(metaData.code) === 110;
+    if (response.status === 202 || response.status === 502) {
+      return { verified: false, rawResponse: { httpStatus: response.status, pending: true } };
+    }
+    if (!response.ok && !alreadyVerified) {
+      return { verified: false, rawResponse: { httpStatus: response.status, providerCode: metaData.code ?? null } };
+    }
+    return {
+      verified: response.ok || alreadyVerified,
+      referenceId: String(input.referenceId),
+      rawResponse: { httpStatus: response.status, alreadyVerified },
+    };
+  }
+}
+
 class UnconfiguredPaymentAdapter implements PaymentProviderAdapter {
   public readonly providerName = 'unconfigured';
 
@@ -162,6 +246,10 @@ class UnconfiguredPaymentAdapter implements PaymentProviderAdapter {
 export function getPaymentProviderAdapter(): PaymentProviderAdapter {
   const provider = appConfig.payment.provider.toLowerCase().trim();
   const merchantId = appConfig.payment.merchantId.trim();
+
+  if (provider === 'payping' && appConfig.payment.paypingApiToken) {
+    return new PayPingPaymentAdapter(appConfig.payment.paypingApiToken);
+  }
 
   if ((provider === 'zarinpal' || provider === 'zarinpal_sandbox') && merchantId) {
     return new ZarinpalPaymentAdapter(provider === 'zarinpal_sandbox', merchantId);

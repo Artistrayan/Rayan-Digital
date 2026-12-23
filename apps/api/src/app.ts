@@ -89,6 +89,7 @@ export function createApiApp() {
   });
 
   app.use(cookieParser());
+  app.use(express.urlencoded({ extended: false, limit: '64kb' }));
   app.use(express.json({ limit: '12mb' }));
 
   const globalApiLimiter = createRateLimiter({

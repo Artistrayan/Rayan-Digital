@@ -160,14 +160,12 @@ export async function createOrderFromCart(
       throw new AppError(409, 'MIXED_CURRENCY_CART', 'سبد خرید نمی‌تواند هم‌زمان شامل محصولات ریالی و دلاری باشد. سفارش‌ها را بر اساس ارز جداگانه ثبت کنید.');
     }
     const orderCurrencyCode = currencyCodes[0] as 'IRR' | 'USD';
-    if (orderCurrencyCode !== 'USD') {
-      throw new AppError(409, 'IRR_CHECKOUT_DISABLED', 'ثبت سفارش جدید با قیمت ریالی غیرفعال است؛ قیمت‌گذاری فعلی بازار فقط USD است.');
+    if (orderCurrencyCode === 'USD') {
+      throw new AppError(503, 'USDT_ESCROW_CHECKOUT_NOT_ENABLED', 'سفارش دلاری فقط پس از اتصال قرارداد امانی و تأیید پرداخت USDT قابل ثبت است.');
     }
-    throw new AppError(
-      503,
-      'USDT_ESCROW_CHECKOUT_NOT_ENABLED',
-      'قیمت‌گذاری USD فعال است، اما پرداخت USDT از مسیر قرارداد امانی هنوز عملیاتی نشده؛ تا فعال‌شدن و تأیید پرداخت امن، ثبت سفارش جدید موقتاً متوقف است.',
-    );
+    if (orderCurrencyCode !== 'IRR') {
+      throw new AppError(400, 'ORDER_CURRENCY_UNSUPPORTED', 'ارز قیمت‌گذاری محصول پشتیبانی نمی‌شود.');
+    }
 
     const lineCalculations = cart.map((row) => {
       const commissionBps = row.seller?.commissionBps ?? appConfig.defaultCommissionBps;
