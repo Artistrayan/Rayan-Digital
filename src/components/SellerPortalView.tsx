@@ -377,13 +377,33 @@ export function SellerPortalView({
       ) : !seller ? (
         <form onSubmit={handleApplySeller} className="max-w-xl rounded-xl border border-slate-200 bg-white p-6 space-y-4">
           <h3 className="text-base font-bold text-slate-900">درخواست تبدیل حساب به فروشنده</h3>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <input type="text" required value={shopName} onChange={(e) => setShopName(e.target.value)} placeholder="نام فروشگاه" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            <input type="text" required minLength={3} maxLength={80} pattern="[a-z0-9-]+" title="فقط حروف انگلیسی کوچک، عدد و خط تیره؛ حداقل ۳ کاراکتر" value={shopSlug} onChange={(e) => setShopSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} placeholder="shop-slug" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            <input type="text" required value={nationalId} onChange={(e) => setNationalId(e.target.value)} placeholder="کد ملی ۱۰ رقمی" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            <input type="text" required value={supportPhone} onChange={(e) => setSupportPhone(e.target.value)} placeholder="09123456789" dir="ltr" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700">نام فروشگاه</label>
+              <input type="text" required minLength={3} maxLength={120} value={shopName} onChange={(e) => setShopName(e.target.value)} placeholder="مثلاً رایان دیجیتال" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <p className="text-[11px] leading-5 text-slate-500">نام نمایشی فروشگاه شماست؛ حداقل ۳ و حداکثر ۱۲۰ کاراکتر وارد کنید.</p>
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700">شناسه اختصاصی فروشگاه</label>
+              <input type="text" required minLength={3} maxLength={80} pattern="[a-z0-9-]+" title="فقط حروف انگلیسی کوچک، عدد و خط تیره؛ حداقل ۳ کاراکتر" value={shopSlug} onChange={(e) => setShopSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} placeholder="rayan-market" dir="ltr" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <p className="text-[11px] leading-5 text-slate-500">برای آدرس فروشگاه استفاده می‌شود؛ فقط حروف انگلیسی کوچک، عدد و خط تیره. فاصله و حروف بزرگ مجاز نیست.</p>
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700">کد ملی</label>
+              <input type="text" required inputMode="numeric" maxLength={10} pattern="[0-9]{10}" value={nationalId} onChange={(e) => setNationalId(e.target.value.replace(/[^0-9]/g, '').slice(0, 10))} placeholder="۱۰ رقم کد ملی" dir="ltr" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <p className="text-[11px] leading-5 text-slate-500">کد ملی صاحب حساب را دقیقاً با ۱۰ رقم انگلیسی وارد کنید.</p>
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700">شماره تماس پشتیبانی</label>
+              <input type="tel" required inputMode="tel" value={supportPhone} onChange={(e) => setSupportPhone(e.target.value)} placeholder="09123456789" dir="ltr" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <p className="text-[11px] leading-5 text-slate-500">شماره همراه ایران را با ۰۹ و ۱۱ رقم وارد کنید؛ این شماره برای تماس مشتریان است.</p>
+            </div>
           </div>
-          <textarea required minLength={10} maxLength={2000} rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="توضیحات فروشگاه و نوع محصولات دیجیتال (حداقل ۱۰ کاراکتر)" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-slate-700">معرفی فروشگاه و محصولات</label>
+            <textarea required minLength={10} maxLength={2000} rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="نوع محصولات، خدمات و زمینه فعالیت فروشگاه را توضیح دهید." className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            <p className="text-[11px] leading-5 text-slate-500">حداقل ۱۰ و حداکثر ۲۰۰۰ کاراکتر؛ توضیح دهید چه محصولات دیجیتالی عرضه می‌کنید و مشتری چه خدماتی دریافت می‌کند.</p>
+          </div>
           <button type="submit" className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-slate-800">
             ارسال درخواست فروشندگی
           </button>
