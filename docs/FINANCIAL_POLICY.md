@@ -117,3 +117,10 @@
 ## اصل اجرایی
 
 حفاظت از خریدار نباید به معنی امکان اعتراض بی‌مدرک باشد؛ حفاظت از فروشنده نیز نباید به معنی آزادسازی وجه در زمان اختلاف باز باشد. شواهد هر دو طرف ثبت می‌شود و وجه مورد اختلاف تا تصمیم نهایی قفل می‌ماند.
+
+
+## Platform USDT revenue destination (TRON / TRC20)
+
+The platform revenue destination configured by the owner is `TBMvBiVB6mhu1gnaAAE1Pg5YohKvV1NSnB`. It is a public receiving address, not a private key and not an escrow contract. The Worker configuration uses `PLATFORM_USDT_REVENUE_WALLET`. The initial TRON network is `mainnet`; the official Tether TRC20 contract is `TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t` (6 decimals).
+
+This configuration alone does not activate USDT checkout, deposit detection, escrow, or automatic payouts. Those features must remain disabled until the on-chain payment verifier, event-level idempotency, solidified/finalized transaction checks, accounting posting, and the audited escrow/revenue distribution contract are deployed and tested. Never store a wallet private key or seed phrase in application configuration.
