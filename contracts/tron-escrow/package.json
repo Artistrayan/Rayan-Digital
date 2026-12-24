@@ -1,0 +1,25 @@
+{
+  "name": "@rayan-digital-market/tron-usdt-escrow",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Non-custodial TRC20 USDT escrow contracts for Rayan Digital Market",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "test:local": "hardhat test --network tre",
+    "deploy:nile": "hardhat run scripts/deploy.cjs --network nile"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-chai-matchers": "npm:@nomicfoundation/hardhat-chai-matchers@hh2",
+    "@nomicfoundation/hardhat-ethers": "npm:@nomicfoundation/hardhat-ethers@hh2",
+    "@openzeppelin/hardhat-tron": "0.1.0",
+    "chai": "^4.5.0",
+    "ethers": "^6.14.0",
+    "hardhat": "npm:hardhat@hh2",
+    "mocha": "^10.8.2",
+    "tronweb": "^6.0.4"
+  },
+  "dependencies": {
+    "@openzeppelin/tron-contracts": "5.6.0"
+  }
+}

@@ -52,6 +52,8 @@ export const appConfig = {
     gridApiKey: process.env['TRONGRID_API_KEY'] || '',
     revenueWalletAddress: (process.env['PLATFORM_USDT_REVENUE_WALLET'] || '').trim(),
     usdtContractAddress: process.env['TRON_USDT_CONTRACT'] || 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+    escrowContractAddress: (process.env['TRON_ESCROW_CONTRACT'] || '').trim(),
+    escrowEnabled: process.env['TRON_ESCROW_ENABLED'] === 'true',
   },
   payment: {
     provider: process.env['PAYMENT_GATEWAY_PROVIDER'] || '',

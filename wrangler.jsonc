@@ -29,7 +29,9 @@
     "PAYMENT_GATEWAY_PROVIDER": "payping",
     "TRON_NETWORK": "mainnet",
     "TRON_USDT_CONTRACT": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
-    "PLATFORM_USDT_REVENUE_WALLET": "TBMvBiVB6mhu1gnaAAE1Pg5YohKvV1NSnB"
+    "PLATFORM_USDT_REVENUE_WALLET": "TBMvBiVB6mhu1gnaAAE1Pg5YohKvV1NSnB",
+    "TRON_ESCROW_CONTRACT": "",
+    "TRON_ESCROW_ENABLED": "false"
   },
   "triggers": {
     "crons": [

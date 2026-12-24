@@ -121,6 +121,13 @@
 
 ## Platform USDT revenue destination (TRON / TRC20)
 
-The platform revenue destination configured by the owner is `TBMvBiVB6mhu1gnaAAE1Pg5YohKvV1NSnB`. It is a public receiving address, not a private key and not an escrow contract. The Worker configuration uses `PLATFORM_USDT_REVENUE_WALLET`. The initial TRON network is `mainnet`; the official Tether TRC20 contract is `TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t` (6 decimals).
+The platform revenue destination configured by the owner is `TBMvBiVB6mhu1gnaAAE1Pg5YohKvV1NSnB`. It is a public receiving address, not a private key and not an escrow contract. The production Worker may receive it through `PLATFORM_USDT_REVENUE_WALLET`. The initial TRON network is `mainnet`; the official Tether TRC20 contract is `TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t` (6 decimals).
 
 This configuration alone does not activate USDT checkout, deposit detection, escrow, or automatic payouts. Those features must remain disabled until the on-chain payment verifier, event-level idempotency, solidified/finalized transaction checks, accounting posting, and the audited escrow/revenue distribution contract are deployed and tested. Never store a wallet private key or seed phrase in application configuration.
+
+
+## TRON escrow implementation status — 24 December 2026
+
+The repository now contains a non-upgradeable TRC20 escrow contract package under `contracts/tron-escrow`, built against OpenZeppelin Contracts for TRON. The contract uses six-decimal integer USDT amounts, seller-specific on-chain fee snapshots, a six-hour buyer review window, dispute freeze, arbitrator-controlled full/partial resolution, two-step treasury/arbitrator changes, and no owner token-sweep function. It uses `SafeTRC20.safeTransferChecked` for outbound transfers to handle the documented TRON USDT `transfer()` false-return behavior.
+
+The public Worker remains explicitly configured with `TRON_ESCROW_ENABLED=false` and an empty `TRON_ESCROW_CONTRACT`. This is intentional: the contract has compiled, but the local TRE integration tests require Docker and could not run in the current build environment. Nile testnet deployment, end-to-end wallet signing, database/payment idempotency integration, independent security review, and production database verification remain release gates. No USDT checkout or automatic payout may be represented as active until those gates pass.
