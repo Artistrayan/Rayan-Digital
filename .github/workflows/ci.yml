@@ -59,6 +59,15 @@ jobs:
       - name: Install exact dependencies from committed lockfile
         run: npm ci --no-audit --no-fund
 
+      - name: Install TRON escrow contract toolchain
+        run: npm ci --prefix contracts/tron-escrow --no-audit --no-fund
+
+      - name: Compile TRON escrow contract with TRON Solidity compiler
+        run: npm run compile --prefix contracts/tron-escrow
+
+      - name: Run TRON escrow tests on local TRE
+        run: npm test --prefix contracts/tron-escrow
+
       - name: Apply database schema
         run: npm run db:push
 
