@@ -47,6 +47,12 @@ export const appConfig = {
     accessKeyId: process.env['S3_ACCESS_KEY_ID'] || '',
     secretAccessKey: process.env['S3_SECRET_ACCESS_KEY'] || '',
   },
+  tron: {
+    network: (process.env['TRON_NETWORK'] || 'mainnet').trim().toLowerCase(),
+    gridApiKey: process.env['TRONGRID_API_KEY'] || '',
+    revenueWalletAddress: (process.env['PLATFORM_USDT_REVENUE_WALLET'] || '').trim(),
+    usdtContractAddress: process.env['TRON_USDT_CONTRACT'] || 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+  },
   payment: {
     provider: process.env['PAYMENT_GATEWAY_PROVIDER'] || '',
     merchantId: process.env['PAYMENT_MERCHANT_ID'] || '',
