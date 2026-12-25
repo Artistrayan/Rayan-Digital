@@ -191,17 +191,19 @@ export async function recordOrderSettlementInLedger(
 
   for (const item of params.items) {
     if (item.isPlatformOwned || !item.sellerId) {
-      await appendImmutableLedgerEntry(tx, {
-        sellerId: null,
-        accountScope: 'platform',
-        entryType: 'order_gross_credit',
-        direction: 'credit',
-        amountIrr: item.lineTotalIrr,
-        orderId: params.orderId,
-        orderItemId: item.id,
-        idempotencyKey: `order:${params.orderId}:item:${item.id}:platform_direct`,
-        description: `فروش مستقیم فروشگاه پلتفرم در سفارش ${params.orderNumber}`,
-      });
+      if (item.lineTotalIrr > 0) {
+        await appendImmutableLedgerEntry(tx, {
+          sellerId: null,
+          accountScope: 'platform',
+          entryType: 'order_gross_credit',
+          direction: 'credit',
+          amountIrr: item.lineTotalIrr,
+          orderId: params.orderId,
+          orderItemId: item.id,
+          idempotencyKey: `order:${params.orderId}:item:${item.id}:platform_direct`,
+          description: `فروش مستقیم فروشگاه پلتفرم در سفارش ${params.orderNumber}`,
+        });
+      }
     } else {
       if (item.commissionAmountIrr > 0) {
         await appendImmutableLedgerEntry(tx, {
