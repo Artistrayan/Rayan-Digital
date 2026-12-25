@@ -171,7 +171,7 @@ export async function createOrderFromCart(
       const commissionBps = row.seller?.commissionBps ?? appConfig.defaultCommissionBps;
       const unitPriceMinor = row.product.priceAmountMinor;
       const lineTotalMinor = unitPriceMinor * row.cartItem.quantity;
-      if (!Number.isSafeInteger(lineTotalMinor) || lineTotalMinor <= 0) {
+      if (!Number.isSafeInteger(lineTotalMinor) || lineTotalMinor < 0) {
         throw new AppError(400, 'PRICE_OUT_OF_RANGE', 'مبلغ سفارش از محدوده مجاز خارج است.');
       }
       const bps = row.product.isPlatformOwned ? 0 : Math.max(0, Math.min(10000, commissionBps));
@@ -283,13 +283,67 @@ export async function createOrderFromCart(
       note: 'ثبت اولیه سفارش از سبد خرید',
     });
 
+    let finalOrder = order;
+    if (subtotalMinor === 0) {
+      // Free orders are settled internally: no gateway transaction is created
+      // and no external payment authority is involved.
+      await tx
+        .update(orders)
+        .set({
+          paymentStatus: 'verified',
+          status: 'paid',
+          paidAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(orders.id, order.id));
+
+      await recordOrderSettlementInLedger(tx, {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        items: insertedItems,
+      });
+
+      const { hasManualItems } = await executeAutomaticDeliveryInTx(tx, order.id, buyerId);
+      const finalStatus = hasManualItems ? 'processing' : 'delivered';
+      await tx
+        .update(orders)
+        .set({ status: finalStatus, updatedAt: new Date() })
+        .where(eq(orders.id, order.id));
+
+      await tx.insert(orderStatusHistory).values({
+        orderId: order.id,
+        fromStatus: 'pending_payment',
+        toStatus: 'paid',
+        changedBy: buyerId,
+        note: 'تأیید داخلی سفارش رایگان؛ بدون نیاز به پرداخت',
+      });
+
+      const [refreshedOrder] = await tx
+        .select()
+        .from(orders)
+        .where(eq(orders.id, order.id))
+        .limit(1);
+      finalOrder = refreshedOrder;
+    }
+
     await tx.delete(cartItems).where(eq(cartItems.userId, buyerId));
 
-    return { order, items: insertedItems, created: true };
+    return { order: finalOrder, items: insertedItems, created: true, isFree: subtotalMinor === 0 };
   });
 
   if (!createdResult.created) {
     return { order: createdResult.order, items: createdResult.items };
+  }
+
+  if (createdResult.isFree) {
+    await createUserNotification({
+      userId: buyerId,
+      eventType: 'order.paid',
+      title: `سفارش رایگان #${createdResult.order.id} ثبت شد`,
+      body: 'سفارش رایگان شما بدون نیاز به پرداخت ثبت و فرایند تحویل آن آغاز شد.',
+      category: 'order',
+      metadata: { orderId: createdResult.order.id },
+    });
   }
 
   await recordAuditLog({
