@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Download, Trash2, X } from 'lucide-react';
-import { apiRequest, ApiClientError, formatUSD, type AuthSessionState } from '../lib/api.ts';
+import { apiRequest, ApiClientError, type AuthSessionState } from '../lib/api.ts';
 
 interface CartItemDto {
   id: number;
@@ -32,7 +32,10 @@ interface OrderDetailDto {
     productTitleSnapshot: string;
     quantity: number;
     lineTotalIrr: number;
+    lineTotalMinor: number;
+    currencyCode: 'IRR' | 'USD';
     refundedAmountIrr?: number;
+    refundedAmountMinor?: number;
     deliveryTypeSnapshot: string;
     deliveryStatus: string;
     availableAssets: Array<{ id: number; originalFilename: string; sizeBytes: number }>;
@@ -70,6 +73,18 @@ interface OrderDetailDto {
     status: string;
     adminNote: string | null;
   }>;
+}
+
+function formatOrderAmount(amountMinor: number, currencyCode: 'IRR' | 'USD'): string {
+  if (currencyCode === 'IRR') {
+    return `${new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 0 }).format(amountMinor)} ریال`;
+  }
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(amountMinor / 100);
 }
 
 interface OrdersCartProps {
@@ -310,9 +325,11 @@ export function OrdersView({
         method: 'POST',
         body: JSON.stringify({ orderId, idempotencyKey: idem }),
       });
-      if (res.redirectUrl) {
-        setFeedback(`آدرس انتقال به درگاه پرداخت ایجاد شد: ${res.redirectUrl}`);
+      if (res.redirectUrl && /^https:\/\//i.test(res.redirectUrl)) {
+        window.location.assign(res.redirectUrl);
+        return;
       }
+      throw new Error('درگاه آدرس انتقال معتبر برنگرداند.');
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'خطا در اتصال به درگاه پرداخت.');
     }
@@ -382,7 +399,7 @@ export function OrdersView({
     try {
       const payload: Record<string, unknown> = { reason: refundReason };
       if (refundItemId) payload['orderItemId'] = Number(refundItemId);
-      if (refundAmountIrr.trim()) payload['amountIrr'] = Math.round(Number(refundAmountIrr) * 100);
+      if (refundAmountIrr.trim()) payload['amountIrr'] = Math.round(Number(refundAmountIrr));
       await apiRequest(`/orders/${orderId}/refund`, {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -431,7 +448,7 @@ export function OrdersView({
                     {ord.orderNumber}
                   </span>
                   <span className="font-mono-num text-sm font-semibold text-slate-900">
-                    {formatUSD(ord.totalIrr)}
+                    {formatOrderAmount(ord.totalMinor, ord.currencyCode)}
                   </span>
                 </div>
                 <div className="mt-2 flex items-center gap-2 text-xs text-slate-600">
@@ -504,7 +521,7 @@ export function OrdersView({
                       <option value="">بازپرداخت کل سفارش</option>
                       {selectedOrder.items.map((item) => (
                         <option key={item.id} value={item.id}>
-                          جزئی: {item.productTitleSnapshot} ({formatUSD(item.lineTotalIrr - (item.refundedAmountIrr || 0))})
+                          جزئی: {item.productTitleSnapshot} ({formatOrderAmount(item.lineTotalMinor - (item.refundedAmountMinor ?? item.refundedAmountIrr ?? 0), item.currencyCode)})
                         </option>
                       ))}
                     </select>
@@ -514,7 +531,7 @@ export function OrdersView({
                         min={1}
                         value={refundAmountIrr}
                         onChange={(e) => setRefundAmountIrr(e.target.value)}
-                        placeholder="مبلغ بازپرداخت جزئی به دلار (اختیاری)" step="0.01"
+                        placeholder="مبلغ بازپرداخت جزئی به ریال (اختیاری)" step="1"
                         dir="ltr"
                         className="rounded-lg border border-slate-300 bg-white px-3 py-2"
                       />
@@ -543,13 +560,13 @@ export function OrdersView({
                         {item.productTitleSnapshot}
                       </span>
                       <span className="font-mono-num text-xs font-semibold text-slate-800">
-                        {formatUSD(item.lineTotalIrr)}
+                        {formatOrderAmount(item.lineTotalMinor, item.currencyCode)}
                       </span>
                     </div>
                     <p className="text-xs text-slate-500">
                       وضعیت تحویل: {item.deliveryStatus} · تعداد: {item.quantity}
                       {(item.refundedAmountIrr || 0) > 0
-                        ? ` · بازپرداخت‌شده: ${formatUSD(item.refundedAmountIrr || 0)}`
+                        ? ` · بازپرداخت‌شده: ${formatOrderAmount(item.refundedAmountMinor ?? item.refundedAmountIrr ?? 0, item.currencyCode)}`
                         : ''}
                     </p>
 
