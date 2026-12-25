@@ -303,13 +303,6 @@ export async function createOrderFromCart(
         items: insertedItems,
       });
 
-      const { hasManualItems } = await executeAutomaticDeliveryInTx(tx, order.id, buyerId);
-      const finalStatus = hasManualItems ? 'processing' : 'delivered';
-      await tx
-        .update(orders)
-        .set({ status: finalStatus, updatedAt: new Date() })
-        .where(eq(orders.id, order.id));
-
       await tx.insert(orderStatusHistory).values({
         orderId: order.id,
         fromStatus: 'pending_payment',
@@ -317,6 +310,13 @@ export async function createOrderFromCart(
         changedBy: buyerId,
         note: 'تأیید داخلی سفارش رایگان؛ بدون نیاز به پرداخت',
       });
+
+      const { hasManualItems } = await executeAutomaticDeliveryInTx(tx, order.id, buyerId);
+      const finalStatus = hasManualItems ? 'processing' : 'delivered';
+      await tx
+        .update(orders)
+        .set({ status: finalStatus, updatedAt: new Date() })
+        .where(eq(orders.id, order.id));
 
       const [refreshedOrder] = await tx
         .select()
