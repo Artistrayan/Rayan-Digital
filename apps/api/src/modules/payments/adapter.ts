@@ -177,7 +177,19 @@ class PayPingPaymentAdapter implements PaymentProviderAdapter {
       ? String(payload.paymentCode) : '';
     const redirectUrl = typeof payload.url === 'string' ? payload.url : '';
     if (!response.ok || !paymentCode || !/^https:\/\//i.test(redirectUrl)) {
-      throw new AppError(502, 'PAYPING_INITIATE_FAILED', 'درگاه پی‌پینگ نتوانست نشست پرداخت معتبر ایجاد کند.');
+      const metaData = payload.metaData && typeof payload.metaData === 'object'
+        ? payload.metaData as Record<string, unknown> : {};
+      const providerCode = metaData.code ?? payload.errorCode ?? payload.code;
+      const providerMessage = [payload.detail, payload.title, payload.message, metaData.message]
+        .find((value): value is string => typeof value === 'string' && value.trim().length > 0);
+      const safeProviderMessage = providerMessage
+        ? providerMessage.replace(/(?:Bearer\s+)?[A-Za-z0-9._~-]{32,}/g, '[REDACTED]').slice(0, 180)
+        : '';
+      throw new AppError(
+        502,
+        'PAYPING_INITIATE_FAILED',
+        `پی‌پینگ درخواست پرداخت را نپذیرفت (HTTP ${response.status}${providerCode !== undefined ? `, کد ${String(providerCode).slice(0, 40)}` : ''}). ${safeProviderMessage}`.trim(),
+      );
     }
     return { provider: this.providerName, authority: paymentCode, redirectUrl, rawResponse: { paymentCode, amount: amountToman } };
   }
